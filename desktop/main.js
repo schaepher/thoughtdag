@@ -892,6 +892,10 @@ ipcMain.handle('codex:thread-read', async (_e, threadId) => {
   if (typeof threadId !== 'string' || !/^[A-Za-z0-9-]{8,}$/.test(threadId)) return null;
   return agentsRuntime('codex').readThread(threadId).catch(() => null);
 });
+ipcMain.handle('codex:thread-meta', async (_e, threadId) => {
+  if (typeof threadId !== 'string' || !/^[A-Za-z0-9-]{8,}$/.test(threadId)) return null;
+  return agentsRuntime('codex').threadMeta(threadId).catch(() => null);
+});
 ipcMain.handle('codex:thread-name', async (_e, threadId, name) => {
   if (typeof threadId !== 'string' || !/^[A-Za-z0-9-]{8,}$/.test(threadId)) return { ok: false, error: 'invalid thread id' };
   try {

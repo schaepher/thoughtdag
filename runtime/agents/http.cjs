@@ -87,6 +87,11 @@ function createAgentsHttp({ workspaceRoot = path.join(os.homedir(), '.thoughtdag
         const threads = await runtime('codex').listThreads().catch(() => null);
         return json(res, 200, { threads }), true;
       }
+      if (p === '/agents/codex/thread-meta' && method === 'GET') {
+        const threadId = url.searchParams.get('threadId') ?? '';
+        const thread = await runtime('codex').threadMeta(threadId).catch(() => null);
+        return json(res, 200, { thread }), true;
+      }
       if (p === '/agents/codex/thread-name' && method === 'POST') {
         const threadId = String(body?.threadId ?? '');
         const name = String(body?.name ?? '');

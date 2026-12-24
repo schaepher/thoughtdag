@@ -310,6 +310,10 @@ export function installDshSessionsBridge(apiBase: string): void {
       const r = await json<{ threads: Awaited<ReturnType<NonNullable<Bridge['codexThreads']>>> | null }>('/agents/codex/threads').catch(() => null);
       return Array.isArray(r?.threads) ? r.threads : null;
     },
+    codexThreadMeta: async (threadId) => {
+      const r = await json<{ thread: Awaited<ReturnType<NonNullable<Bridge['codexThreadMeta']>>> }>(`/agents/codex/thread-meta?threadId=${encodeURIComponent(threadId)}`).catch(() => null);
+      return r?.thread ?? null;
+    },
     codexThreadName: async (threadId, name) => {
       try {
         const r = await fetch(api + '/agents/codex/thread-name', {

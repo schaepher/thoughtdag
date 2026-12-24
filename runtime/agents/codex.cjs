@@ -354,6 +354,15 @@ function createCodexRuntime({ log } = {}) {
       return result?.thread ?? null;
     },
 
+    // Metadata only (no turns): the title editor reads one thread's name
+    // without hydrating a large rollout's history.
+    async threadMeta(threadId) {
+      if (typeof threadId !== 'string' || !/^[A-Za-z0-9-]{8,}$/.test(threadId)) return null;
+      await ensureServer();
+      const result = await send('thread/read', { threadId, includeTurns: false }, THREAD_QUERY_MS);
+      return result?.thread ?? null;
+    },
+
     // The thread's display name lives in the app-server's store, not in the
     // rollout, so `codex resume` and the atlas read it back only after this
     // write. Empty names are refused: a title is edited, not erased by a slip.

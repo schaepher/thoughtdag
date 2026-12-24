@@ -62,6 +62,8 @@ interface DesktopSessionsBridge {
     updatedAt: string | null; cwd: string | null; path: string | null;
   }[] | null>;
   codexThreadRead?: (threadId: string) => Promise<unknown | null>;
+  /** Metadata only (no turns): the title for a known thread id. */
+  codexThreadMeta?: (threadId: string) => Promise<{ name?: string | null } | null>;
   /** Rename a Codex thread; the app-server persists the name, so a later
       `codex resume` and the atlas both read the new title. */
   codexThreadName?: (threadId: string, name: string) => Promise<{ ok: boolean; error?: string; threadId?: string; name?: string }>;

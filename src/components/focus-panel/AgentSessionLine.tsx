@@ -40,12 +40,22 @@ export default function AgentSessionLine({ data }: { data: ThoughtData }) {
     let cancelled = false;
     setTitle(null);
     setEditingTitle(false);
-    if (!isCodex || !window.desktopSessions?.codexThreads) return;
-    void window.desktopSessions.codexThreads().then((threads) => {
-      if (cancelled) return;
-      const hit = (threads ?? []).find((thread) => thread.sessionId === sessionId);
-      setTitle(hit?.name ?? null);
-    }).catch(() => { /* the title is optional; the session id still shows */ });
+    const bridge = window.desktopSessions;
+    if (!isCodex || !bridge) return;
+    void (async () => {
+      let name: string | null = null;
+      if (bridge.codexThreads) {
+        const threads = await bridge.codexThreads().catch(() => null);
+        name = (threads ?? []).find((thread) => thread.sessionId === sessionId)?.name ?? null;
+      }
+      // A thread that is not in the list (older rollout, private thread store)
+      // can still answer its own metadata by id.
+      if (name === null && bridge.codexThreadMeta && sessionId) {
+        const meta = await bridge.codexThreadMeta(sessionId).catch(() => null);
+        name = meta?.name ?? null;
+      }
+      if (!cancelled) setTitle(name);
+    })();
     return () => { cancelled = true; };
   }, [isCodex, sessionId]);
 
