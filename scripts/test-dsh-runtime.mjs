@@ -141,6 +141,20 @@ rl.on('line', (line) => {
     void (async () => {
       if (text.includes('FAIL')) { error(id, 'the model call failed'); return; }
     const bridge = process.env.THOUGHTDAG_DSH_BRIDGE_URL;
+    if (bridge && text.includes('LIVE')) {
+      for (const frame of [
+        { type: 'live', text: 'live ' },
+        { type: 'live', text: 'narration' },
+        { type: 'live-process', text: 'live narration' },
+      ]) {
+        const live = await fetch(bridge + '/stream', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.THOUGHTDAG_DSH_BRIDGE_TOKEN },
+          body: JSON.stringify({ ...frame, sessionId: params.sessionId, attemptId: 'attempt-live', turn: 1, step: 1 }),
+        });
+        assert.equal(live.status, 200, 'the runtime accepts live assistant narration');
+      }
+    }
     if (bridge && text.includes('ASK')) {
       const response = await fetch(bridge + '/question', {
         method: 'POST',
@@ -154,7 +168,7 @@ rl.on('line', (line) => {
       return;
     }
       send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_thought_chunk', messageId: 'm1', content: { type: 'text', text: 'thinking' } } } });
-      send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'checking' } } } });
+      send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: text.includes('LIVE') ? 'live narration' : 'checking' } } } });
       send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: 'bash', kind: 'other', status: 'in_progress', rawInput: { command: 'echo hi' } } } });
       const reqId = nextServerId++;
       const answer = new Promise((resolve) => pending.set(reqId, resolve));
@@ -166,6 +180,19 @@ rl.on('line', (line) => {
       log({ permission: given.result ?? given.error ?? null });
       const allowed = given.result?.outcome?.outcome === 'selected' && given.result.outcome.optionId === 'allow-once';
       send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: allowed ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: allowed ? 'ok' : 'denied' } }] } } });
+      if (bridge && text.includes('LIVE')) {
+        for (const frame of [
+          { type: 'live', text: 'answer: ' },
+          { type: 'live', text: 'LIVE hello' },
+          { type: 'live-clear' },
+        ]) {
+          await fetch(bridge + '/stream', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.THOUGHTDAG_DSH_BRIDGE_TOKEN },
+            body: JSON.stringify({ ...frame, sessionId: params.sessionId, attemptId: 'attempt-final', turn: 1, step: 2 }),
+          });
+        }
+      }
       send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: 'm2', content: { type: 'text', text: 'answer: ' + text } } } });
       reply(id, { stopReason: 'end_turn' });
     })();
@@ -303,6 +330,24 @@ test('run(): maps ACP updates, asks about a tool, and adopts the session file', 
   assert.ok(reqs.some((r) => r.method === 'session/close'));
   assert.ok(reqs.some((r) => r.permission?.outcome?.optionId === 'allow-once'), 'the person\'s allow reaches the agent');
   assert.equal(startsList().length, 1);
+});
+
+test('run(): live assistant narration arrives before the tool and is not repeated at commit', { timeout: 20000 }, async (t) => {
+  const { runtime, work } = fixture(t);
+  const { events } = await runWith(runtime, { cwd: work, prompt: 'LIVE hello' });
+  const commentary = events.filter((p) =>
+    p.event.type === 'message_update' && p.event.phase === 'commentary');
+  const narration = commentary.filter((p) =>
+    p.event.assistantMessageEvent.delta.includes('live narration'));
+  assert.equal(narration.length, 1, 'the committed ACP copy is skipped once the live copy was shown');
+  const live = events.filter((p) => p.event.type === 'live_text');
+  assert.ok(live.some((p) => p.event.text === 'live '), 'provisional text streams before the step is known');
+  assert.ok(live.some((p) => p.event.text === 'answer: LIVE hello'), 'a final answer also streams provisionally while it is produced');
+  assert.equal(live.at(-1)?.event.text, '', 'the provisional copy clears before the committed answer');
+  const start = events.find((p) => p.event.type === 'tool_execution_start');
+  assert.ok(events.indexOf(narration[0]) < events.indexOf(start), 'process narration arrives before the tool');
+  const final = events.filter((p) => p.event.type === 'message_update' && p.event.assistantMessageEvent.delta === 'answer: LIVE hello');
+  assert.equal(final.length, 1, 'the final answer is emitted once from the committed ACP message');
 });
 
 test('a session rule auto-allows the same step and a follow-up resumes the same session', { timeout: 20000 }, async (t) => {

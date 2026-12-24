@@ -7,16 +7,19 @@ import type { ThoughtData } from '../../types';
 
 // The agent's working half: mid-turn narration and the tool steps it took.
 // Kept apart from the formal answer so a long tool run never reads as the
-// answer. The card itself always exists (empty included), starts collapsed
-// like the other inspection cards, and follows the tail while it is open.
+// answer. A runtime may stream provisional text before it knows whether the
+// wait is narration or the answer; it is shown here until that is settled.
+// The card itself always exists (empty included), starts collapsed like the
+// other inspection cards, and follows the tail while it is open.
 export default function ProcessSection({ data }: { data: ThoughtData }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const repliesRef = useRef<HTMLDivElement>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
   const processText = data.processText ?? '';
+  const liveText = data.liveText ?? '';
   const traces = useMemo(() => (data.agentTrace?.length ? data.agentTrace : data.processTraces ?? []), [data.agentTrace, data.processTraces]);
-  const hasContent = !!processText || traces.length > 0;
+  const hasContent = !!processText || !!liveText || traces.length > 0;
 
   const scrollToBottom = () => {
     for (const el of [repliesRef.current, toolsRef.current?.querySelector<HTMLElement>('[data-agent-trace-list]')]) {
@@ -29,7 +32,7 @@ export default function ProcessSection({ data }: { data: ThoughtData }) {
   useEffect(() => {
     if (!open) return;
     scrollToBottom();
-  }, [open, processText, traces]);
+  }, [open, processText, liveText, traces]);
 
   return (
     <div className="panel-card px-4 py-3" data-process-section>
@@ -48,11 +51,23 @@ export default function ProcessSection({ data }: { data: ThoughtData }) {
               <div className="rounded-xl border border-line bg-wash/60 px-3 py-2" data-process-replies>
                 <div className="text-2xs font-semibold text-ink-faint mb-1">{t('process.replies')}</div>
                 <div ref={repliesRef} className="max-h-[260px] overflow-y-auto nowheel nopan pr-1">
-                  {processText ? (
+                  {processText && (
                     <div className="markdown-body text-sm text-ink leading-relaxed">
                       <Markdown base={data.importSource?.cwd}>{processText}</Markdown>
                     </div>
-                  ) : (
+                  )}
+                  {liveText && (
+                    <div data-process-live className={processText ? 'mt-2 pt-2 border-t border-line/60' : ''}>
+                      <div className="markdown-body text-sm text-ink leading-relaxed">
+                        <Markdown base={data.importSource?.cwd}>{liveText}</Markdown>
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 text-2xs text-ink-faint">
+                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />
+                        {t('process.live')}
+                      </div>
+                    </div>
+                  )}
+                  {!processText && !liveText && (
                     <p className="text-xs text-ink-faint italic">{t('process.noReplies')}</p>
                   )}
                 </div>

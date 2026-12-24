@@ -577,6 +577,7 @@ export const en = {
   'process.empty': 'No process yet',
   'process.replies': 'Process replies',
   'process.noReplies': 'No process replies yet',
+  'process.live': 'Streaming…',
   'panel.more': 'More actions',
   // Material reader (the reading overlay)
   'reader.open': 'Read & ask',

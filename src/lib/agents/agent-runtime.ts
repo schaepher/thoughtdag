@@ -9,9 +9,10 @@
 // is (Pi, Codex, Claude Code and DeepSeek Harness follow the same shape):
 //   1. start a run on a working directory with one prompt (and, if the
 //      person chose one, an effort level in the runtime's own words); abort it
-//   2. an event stream carrying eight kinds, nothing else is read:
-//        session · text · reasoning · tool_start · tool_end · question ·
-//        end · error  (plus fs_changes, which the shell produces itself)
+//   2. an event stream carrying these kinds, nothing else is read:
+//        session · live_text · text · reasoning · tool_start · tool_end ·
+//        question · end · error  (plus fs_changes, which the shell produces
+//        itself; live_text is provisional text a runtime may know better later)
 //   3. a session file on disk the atlas already knows how to read — the
 //      finished turn is adopted from it, never rebuilt from the stream
 //   4. a model list
@@ -496,6 +497,10 @@ export async function agentCallStream(
               cwd: (event.cwd as string) ?? cwd,
               ...(typeof event.effort === 'string' && event.effort ? { effort: event.effort } : {}),
             });
+            break;
+          }
+          case 'live_text': {
+            callbacks?.onAgentLive?.(String(event.text ?? ''));
             break;
           }
           case 'message_update': {

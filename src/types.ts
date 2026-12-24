@@ -278,6 +278,9 @@ export interface ThoughtData extends Record<string, unknown> {
   /** The current version's process narration (assistant commentary), kept
       out of the formal answer and shown in the Process card. */
   processText?: string;
+  /** Transient: uncommitted assistant text streaming before the runtime knows
+      whether it is process narration or the final answer. */
+  liveText?: string;
   /** The current version's tool steps, full call and result kept for the
       detail dialog and surviving the turn. */
   processTraces?: AgentTraceEntry[];

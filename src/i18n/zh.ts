@@ -577,6 +577,7 @@ export const zh: Record<keyof typeof en, string> = {
   'process.empty': '还没有过程',
   'process.replies': '过程回复',
   'process.noReplies': '还没有过程回复',
+  'process.live': '正在生成…',
   'panel.more': '更多操作',
   // Material reader (the reading overlay)
   'reader.open': '阅读并提问',

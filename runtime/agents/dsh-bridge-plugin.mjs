@@ -2,6 +2,9 @@
 // user-facing UI: it gives the ACP client the few host services ACP omits —
 // ask_user_question forwarding, a native session fork, session rename and
 // the canvas's permission preset (including Auto review) on creation/resume.
+// It also forwards live assistant text while a step streams, so the canvas
+// can show it before ACP commits the message; the canvas turns it into
+// process narration once the step starts a tool call.
 //
 // The parent process passes everything through environment variables:
 //   THOUGHTDAG_DSH_BRIDGE_URL / _TOKEN  forward user questions to the canvas
@@ -109,6 +112,121 @@ export function apply(ctx) {
   const bridge = process.env.THOUGHTDAG_DSH_BRIDGE_URL
   if (bridge) {
     const token = process.env.THOUGHTDAG_DSH_BRIDGE_TOKEN ?? ''
+    // ACP sends assistant messages only after the model finishes the whole
+    // step. DSH's agent loop also publishes process-local `agent/assistant-
+    // stream` frames: start, transient chunks, end. Forward the text while
+    // the model produces it as provisional narration; once the step starts a
+    // tool-call block, tell the canvas that this text is process narration
+    // under DSH's own rule (a message with tool calls is narration, the last
+    // tool-free message is the answer). The tool-free case stays provisional
+    // until the committed ACP answer replaces it.
+    const attempts = new Map()
+    const queue = []
+    let pumping = false
+    const livePending = new Map()
+    let liveTimer = null
+    let lastLiveFlush = 0
+    const forward = (frame) => {
+      queue.push(frame)
+      if (pumping) return
+      pumping = true
+      void (async () => {
+        while (queue.length > 0) {
+          const next = queue.shift()
+          try {
+            await fetch(`${bridge}/stream`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+              body: JSON.stringify(next),
+            })
+          } catch { /* an older host or a closed runtime has no stream endpoint */ }
+        }
+        pumping = false
+      })()
+    }
+    const flushLive = () => {
+      if (liveTimer !== null) { clearTimeout(liveTimer); liveTimer = null }
+      lastLiveFlush = Date.now()
+      for (const pending of livePending.values()) {
+        if (!pending.text) continue
+        forward({
+          type: 'live',
+          sessionId: pending.attempt.sessionId,
+          attemptId: pending.attempt.attemptId,
+          turn: pending.attempt.turn,
+          step: pending.attempt.step,
+          text: pending.text,
+        })
+      }
+      livePending.clear()
+    }
+    const queueLive = (attempt, text) => {
+      const key = `${attempt.sessionId}\0${attempt.attemptId}`
+      const pending = livePending.get(key) ?? { attempt, text: '' }
+      pending.text += text
+      livePending.set(key, pending)
+      if (liveTimer !== null) return
+      // Leading edge, then at most ~16 updates a second: a fast model emits
+      // hundreds of deltas, and each one would otherwise be its own fetch.
+      const wait = Math.max(0, 60 - (Date.now() - lastLiveFlush))
+      liveTimer = setTimeout(flushLive, wait)
+    }
+    const sendText = (attempt, text, delta) => {
+      if (!text) return
+      forward({
+        type: delta ? 'process-delta' : 'process',
+        sessionId: attempt.sessionId,
+        attemptId: attempt.attemptId,
+        turn: attempt.turn,
+        step: attempt.step,
+        text,
+      })
+    }
+    ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+      if (!frame || !agent?.session?.id) return
+      if (frame.type === 'start') {
+        attempts.set(frame.attemptId, {
+          sessionId: agent.session.id, attemptId: frame.attemptId,
+          turn: frame.turn, step: frame.step, text: '', process: false,
+        })
+        return
+      }
+      const attempt = attempts.get(frame.attemptId)
+      if (!attempt) return
+      if (frame.type === 'end') {
+        flushLive()
+        forward({ type: 'live-clear', sessionId: attempt.sessionId, attemptId: attempt.attemptId })
+        attempts.delete(frame.attemptId)
+        return
+      }
+      if (frame.type !== 'chunk') return
+      const chunk = frame.chunk
+      if (chunk?.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text) {
+        if (attempt.process) sendText(attempt, chunk.text, true)
+        else {
+          attempt.text += chunk.text
+          queueLive(attempt, chunk.text)
+        }
+        return
+      }
+      const toolCall = (chunk?.type === 'block-start' && chunk.blockType === 'tool-call')
+        || chunk?.type === 'tool-call-delta'
+      if (!toolCall || attempt.process) return
+      attempt.process = true
+      // Flush the provisional text first, then commit it as process. The
+      // full text travels with the marker so a dropped live frame cannot
+      // leave a gap between what was shown and what the ACP copy contains.
+      flushLive()
+      forward({
+        type: 'live-process',
+        sessionId: attempt.sessionId,
+        attemptId: attempt.attemptId,
+        turn: attempt.turn,
+        step: attempt.step,
+        text: attempt.text,
+      })
+    })
+
     ctx.on('user-questions/request', async (request) => {
       const questions = Array.isArray(request?.questions) ? request.questions : []
       const response = await fetch(`${bridge}/question`, {

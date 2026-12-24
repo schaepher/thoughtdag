@@ -224,6 +224,8 @@ export interface StreamCallbacks {
   onAgentTool?: (call: { id: string; name: string; query: string; phase: 'start' | 'end'; isError?: boolean; error?: string; fullQuery?: string; fullResult?: string }) => void;
   /** An agent runtime's mid-turn narration (commentary), separate from the final answer. */
   onAgentProcess?: (chunk: string, fullSoFar: string) => void;
+  /** An agent runtime's uncommitted assistant text; empty clears the provisional copy. */
+  onAgentLive?: (text: string) => void;
   /** An agent runtime in the desktop app: what changed on disk during the turn. */
   onAgentChanges?: (changes: { changed: string[]; added: string[]; removed: string[]; truncated?: boolean }) => void;
   /** An agent runtime in the desktop app: which session this turn ran in. */

@@ -183,3 +183,51 @@ test('fork writes a child session through session data at the turn boundary', { 
   assert.equal(forked.childId, result.sessionId);
   assert.equal(forked.options.at, 4, 'the child keeps the whole completed turn');
 });
+
+test('assistant text is provisional live narration and becomes process at the tool call', { timeout: 10000 }, async (t) => {
+  const seen = [];
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      seen.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(raw) });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(() => resolve())));
+  const { emit } = fixture(t, {
+    THOUGHTDAG_DSH_BRIDGE_URL: `http://127.0.0.1:${server.address().port}`,
+    THOUGHTDAG_DSH_BRIDGE_TOKEN: 'secret',
+  });
+  const agent = { session: { id: 's1' } };
+  const stream = (frame) => emit('agent/assistant-stream', { agent, frame });
+  const waitFor = async (count) => {
+    const startedAt = Date.now();
+    while (seen.length < count && Date.now() - startedAt < 3000) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(seen.length >= count, true, 'the bridge received the live frame');
+  };
+  await stream({ type: 'start', attemptId: 'a1', revision: 1, turn: 1, step: 1 });
+  await stream({ type: 'chunk', attemptId: 'a1', revision: 2, index: 0, time: 1, chunk: { type: 'text-delta', index: 0, text: 'working on it' } });
+  await waitFor(1);
+  assert.equal(seen[0].body.type, 'live');
+  assert.equal(seen[0].body.text, 'working on it');
+  await stream({ type: 'chunk', attemptId: 'a1', revision: 3, index: 1, time: 2, chunk: { type: 'block-start', index: 1, blockType: 'tool-call' } });
+  await waitFor(2);
+  assert.equal(seen[1].body.type, 'live-process');
+  assert.equal(seen[1].body.text, 'working on it');
+  await stream({ type: 'chunk', attemptId: 'a1', revision: 4, index: 2, time: 3, chunk: { type: 'text-delta', index: 1, text: ' later' } });
+  await waitFor(3);
+  assert.equal(seen[2].body.type, 'process-delta');
+  assert.equal(seen[2].body.text, ' later');
+  await stream({ type: 'end', attemptId: 'a1', revision: 5, index: 3, outcome: { kind: 'abandoned' } });
+  await waitFor(4);
+  assert.equal(seen[3].body.type, 'live-clear');
+  for (const request of seen) {
+    assert.equal(request.url, '/stream');
+    assert.equal(request.auth, 'Bearer secret');
+  }
+  assert.equal(seen[0].body.sessionId, 's1');
+});

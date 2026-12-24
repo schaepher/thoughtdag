@@ -269,7 +269,7 @@ function createDshRuntime({ log } = {}) {
     const token = randomUUID();
     const server = http.createServer((req, res) => {
       const reply = (status, body) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
-      if (req.method !== 'POST' || req.url !== '/question') return reply(404, { error: 'not found' });
+      if (req.method !== 'POST' || (req.url !== '/question' && req.url !== '/stream')) return reply(404, { error: 'not found' });
       if (req.headers.authorization !== `Bearer ${token}`) return reply(403, { error: 'forbidden' });
       let raw = '';
       req.setEncoding('utf8');
@@ -278,6 +278,11 @@ function createDshRuntime({ log } = {}) {
         void (async () => {
           try {
             const payload = JSON.parse(raw || '{}');
+            if (req.url === '/stream') {
+              applyLiveProcess(state, payload);
+              reply(200, { ok: true });
+              return;
+            }
             reply(200, await askForm(state, payload));
           } catch (e) {
             reply(500, { error: e instanceof Error ? e.message : String(e) });
@@ -296,6 +301,70 @@ function createDshRuntime({ log } = {}) {
         try { server.close(() => resolve()); server.closeAllConnections?.(); } catch { resolve(); }
       }),
     };
+  }
+
+  /** Live process narration from the DSH bridge plugin. ACP sends assistant
+   *  messages only after a whole step commits; the plugin forwards the text of
+   *  a step once it starts a tool-call block, following DSH's own rule that a
+   *  message with tool calls is process narration. The committed ACP copy is
+   *  dropped in flushProcess, so the canvas sees the text once, earlier. */
+  function applyLiveProcess(state, payload) {
+    if (!payload || typeof payload !== 'object' || state.ended) return;
+    if (payload.sessionId && state.sessionId && payload.sessionId !== state.sessionId) return;
+    const attemptId = typeof payload.attemptId === 'string' ? payload.attemptId : '';
+    const text = typeof payload.text === 'string' ? payload.text : '';
+    if (payload.type === 'live') {
+      if (!text) return;
+      if (attemptId && state.liveAttempt && state.liveAttempt !== attemptId) {
+        // A newer attempt replaced an abandoned one before its clear arrived.
+        state.liveText = '';
+      }
+      if (attemptId) state.liveAttempt = attemptId;
+      state.liveText += text;
+      state.emit({ type: 'live_text', text: state.liveText });
+      return;
+    }
+    if (payload.type === 'live-process') {
+      // The full text travels with the marker: no gap if a batched frame was
+      // dropped. The committed ACP copy will be skipped by flushProcess.
+      const full = text || state.liveText;
+      if (!attemptId || !state.liveAttempt || state.liveAttempt === attemptId) {
+        if (state.liveText) state.emit({ type: 'live_text', text: '' });
+        state.liveText = '';
+        state.liveAttempt = null;
+      }
+      if (!full) return;
+      // Keep this exact text so the committed ACP copy can be skipped once.
+      state.liveProcessSegments.push(full);
+      const delta = (state.processText ? '\n\n' : '') + full;
+      state.processText += delta;
+      state.emit({ type: 'message_update', phase: 'commentary', assistantMessageEvent: { type: 'text_delta', delta } });
+      return;
+    }
+    if (payload.type === 'process') {
+      if (!text) return;
+      state.liveProcessSegments.push(text);
+      const delta = (state.processText ? '\n\n' : '') + text;
+      state.processText += delta;
+      state.emit({ type: 'message_update', phase: 'commentary', assistantMessageEvent: { type: 'text_delta', delta } });
+      return;
+    }
+    if (payload.type === 'process-delta') {
+      if (!text) return;
+      const last = state.liveProcessSegments.length - 1;
+      if (last >= 0) state.liveProcessSegments[last] += text;
+      else state.liveProcessSegments.push(text);
+      state.processText += text;
+      state.emit({ type: 'message_update', phase: 'commentary', assistantMessageEvent: { type: 'text_delta', delta: text } });
+      return;
+    }
+    if (payload.type === 'live-clear') {
+      if (attemptId && state.liveAttempt && state.liveAttempt !== attemptId) return;
+      if (!state.liveText) return;
+      state.liveText = '';
+      state.liveAttempt = null;
+      state.emit({ type: 'live_text', text: '' });
+    }
   }
 
   /** Read a JSON result the DSH bridge plugin writes when it finishes an
@@ -428,7 +497,7 @@ function createDshRuntime({ log } = {}) {
       const emit = (event) => { try { onEvent({ runId, event }); } catch { /* renderer gone */ } };
       const state = {
         runId, proc: null, sessionId: null, aborted: false, ended: false, waiting: false,
-        text: '', processText: '', currentMessage: null, tools: new Map(), questions: new Map(),
+        text: '', processText: '', currentMessage: null, liveText: '', liveAttempt: null, liveProcessSegments: [], tools: new Map(), questions: new Map(),
         allowRules: new Set(Array.isArray(req.allowRules) ? req.allowRules.filter((s) => typeof s === 'string' && s.startsWith('dsh:')) : []),
         guard: 'ask', emit,
       };
@@ -449,6 +518,14 @@ function createDshRuntime({ log } = {}) {
           const message = state.currentMessage;
           state.currentMessage = null;
           if (!message || !message.text) return;
+          // A step that began a tool call was already streamed from the live
+          // assistant frames; its committed ACP copy is the same narration.
+          const already = message.text.trim();
+          const live = state.liveProcessSegments.findIndex((segment) => segment.trim() === already);
+          if (live >= 0) {
+            state.liveProcessSegments.splice(live, 1);
+            return;
+          }
           const delta = (state.processText ? '\n\n' : '') + message.text;
           state.processText += delta;
           emit({ type: 'message_update', phase: 'commentary', assistantMessageEvent: { type: 'text_delta', delta } });
@@ -464,6 +541,11 @@ function createDshRuntime({ log } = {}) {
           if (!current.id && id) current.id = id;
         };
         const finishMessages = () => {
+          if (state.liveText) {
+            state.liveText = '';
+            state.liveAttempt = null;
+            emit({ type: 'live_text', text: '' });
+          }
           const message = state.currentMessage;
           state.currentMessage = null;
           const text = message?.text ?? '';
