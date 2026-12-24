@@ -56,6 +56,7 @@ import { countTokens } from './utils';
 import { buildExampleGraph } from './lib/example-graph';
 import { COLORS, FRAME_COLORS, PANEL_INSET } from './lib/constants';
 import { panelShift } from './lib/panel-shift';
+import { pickActiveNode } from './lib/active-node';
 import { useReaderDock } from './lib/reader-dock';
 import { migrateActiveCanvasToVault, gcVaultAtBoot } from './lib/attachment-vault-boot';
 import { consumeOpenRouterCallback, handMintedKeyToModal, startOpenRouterOAuth } from './lib/openrouter-oauth';
@@ -248,8 +249,18 @@ function Canvas() {
     const n = useStore.getState().nodes.find((x) => x.id === arrivalFocus);
     if (!n) return;
     useUiStore.getState().setArrivalFocusNodeId(null);
+    const content = ['note', 'file', 'link', 'frame'].includes(n.data.stepKind ?? '');
+    if (!content) {
+      useStore.getState().setSelectedNodeId(n.id);
+      useUiStore.getState().setPanelOpen(true);
+    }
     window.setTimeout(() => {
-      rfInstance.current?.setCenter(n.position.x + 260, n.position.y + 140, { zoom: 0.9, duration: 400 });
+      const zoom = 0.9;
+      rfInstance.current?.setCenter(
+        n.position.x + 260 + panelShift(n.id) / (2 * zoom),
+        n.position.y + 140,
+        { zoom, duration: 400 },
+      );
     }, 150);
   }, [arrivalFocus]);
   // Appearance: lighting swaps the token set, paper swaps the canvas texture
@@ -347,11 +358,26 @@ function Canvas() {
   }, []);
 
   // After a project switch (from the switcher or the landing shortcuts):
-  // reset the recenter baseline and refit the viewport.
+  // land on the running turn, else the most recently active node, and open
+  // its details. With neither, fit the whole canvas as before. An explicit
+  // arrival focus (import / deep link / live append) wins over this choice.
   const afterProjectSwitch = useCallback(() => {
-    prevNodeCount.current = useStore.getState().nodes.length;
-    setTimeout(() => rfInstance.current?.fitView({ duration: 300, padding: 0.2 }), 50);
-  }, []);
+    const state = useStore.getState();
+    prevNodeCount.current = state.nodes.length;
+    if (useUiStore.getState().arrivalFocusNodeId) return;
+    const active = pickActiveNode(state.nodes);
+    const project = useProjects.getState();
+    const meta = project.projects.find((p) => p.id === project.activeId);
+    const tailId = meta?.sourceSession?.tailNodeId;
+    const target = active ?? (tailId ? state.nodes.find((n) => n.id === tailId) ?? null : null);
+    if (target) {
+      useStore.getState().setSelectedNodeId(target.id);
+      useUiStore.getState().setPanelOpen(true);
+      window.setTimeout(() => centerNode(target, { zoom: 0.9, duration: 350 }), 80);
+      return;
+    }
+    window.setTimeout(() => rfInstance.current?.fitView({ duration: 300, padding: 0.2 }), 50);
+  }, [centerNode]);
   // the memory page (rendered outside this component) switches canvases too
   useEffect(() => {
     const h = () => afterProjectSwitch();
@@ -1174,8 +1200,13 @@ function Canvas() {
             useUiStore.getState().setArrivalFocusNodeId(null);
             const n = useStore.getState().nodes.find((x) => x.id === focusId);
             if (n) {
+              if (!['note', 'file', 'link', 'frame'].includes(n.data.stepKind ?? '')) {
+                useStore.getState().setSelectedNodeId(n.id);
+                useUiStore.getState().setPanelOpen(true);
+              }
               window.setTimeout(() => {
-                instance.setCenter(n.position.x + 260, n.position.y + 140, { zoom: 0.9, duration: 400 });
+                const zoom = 0.9;
+                instance.setCenter(n.position.x + 260 + panelShift(n.id) / (2 * zoom), n.position.y + 140, { zoom, duration: 400 });
               }, 150);
             }
           }
