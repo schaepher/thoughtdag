@@ -20,6 +20,7 @@ export function pickSessionFile<T extends { rel: string }>(files: T[], sid: stri
 }
 
 let started = false;
+let waitingForBridge = false;
 let sweep: (() => Promise<void>) | null = null;
 
 /** Sweep the freshest session files through the idempotent pipeline —
@@ -41,16 +42,26 @@ export async function openWhyLink(url: string): Promise<boolean> {
 }
 
 export function startLiveMirror(): void {
+  if (started) return;
   const bridge = window.desktopSessions;
-  if (!bridge || started) return;
+  if (!bridge) {
+    // The local server installs its session bridge asynchronously after the
+    // first render; the mirror must start when it arrives, not be lost on
+    // the first too-early call.
+    if (!waitingForBridge && typeof window !== 'undefined') {
+      waitingForBridge = true;
+      window.addEventListener('td:agents-ready', () => { waitingForBridge = false; startLiveMirror(); }, { once: true });
+    }
+    return;
+  }
   started = true;
   void bridge.watchStart();
 
   let busy = false;
   let dirty: { rootKey: string; rel: string } | null = null;
 
-  const handle = async (ev: { rootKey: string; rel: string }): Promise<void> => {
-    if (busy) { dirty = ev; return; }
+  const handle = async (ev: { rootKey: string; rel: string }): Promise<boolean> => {
+    if (busy) { dirty = ev; return false; }
     busy = true;
     try {
       // anyone listening for atlas-level freshness (badges, folder counts)
@@ -59,9 +70,9 @@ export function startLiveMirror(): void {
       const { activeId, projects } = useProjects.getState();
       const activeMeta = projects.find((p) => p.id === activeId);
       const head = await bridge.head(ev.rootKey, ev.rel, 262144).catch(() => '');
-      if (!head) return;
+      if (!head) return true;
       const sid = identityFromHead(head);
-      if (!sid) return;
+      if (!sid) return true;
 
       const subscribedHere = !!activeMeta && subscribedSessionIds(activeMeta).includes(sid);
       let anchorProject: string | null = null;
@@ -72,7 +83,7 @@ export function startLiveMirror(): void {
         // (opening that canvas or clicking the card mounts it then,
         // through the same anchor-first canonical path).
         const anyRegistered = projects.some((p) => subscribedSessionIds(p).includes(sid));
-        if (anyRegistered) return; // another canvas's session; not ours to touch
+        if (anyRegistered) return true; // another canvas's session; not ours to touch
         // the ACTIVE canvas may hold this session's mirror nodes without
         // a ledger entry (a healed-away subscription): let the canonical
         // router adopt it at the break point instead of ignoring it
@@ -81,11 +92,11 @@ export function startLiveMirror(): void {
         if (!activeHasProvenance) {
           const { parseAnchor } = await import('../experiment-loop');
           const anchor = parseAnchor(head);
-          if (!anchor || !projects.some((p) => p.id === anchor.project)) return;
+          if (!anchor || !projects.some((p) => p.id === anchor.project)) return true;
           anchorProject = anchor.project;
           if (anchorProject !== activeId) {
             toast('info', t('atlas.mountPending'), 9000);
-            return;
+            return true;
           }
         }
       }
@@ -100,6 +111,9 @@ export function startLiveMirror(): void {
       } else if (result?.kind === 'mounted') {
         toast('success', fmt(t(result.mode === 'continue' ? 'atlas.mountedChapter' : 'atlas.mountedBranch'), { n: result.turns }), 9000);
       }
+      return true;
+    } catch {
+      return false;
     } finally {
       busy = false;
       if (dirty) { const next = dirty; dirty = null; void handle(next); }
@@ -216,9 +230,61 @@ export function startLiveMirror(): void {
       if (mark[`${f.rootKey}|${f.rel}`] === stamp) return false;
       return firstRun ? i < 30 : true;
     });
-    for (const f of todo) await handle({ rootKey: f.rootKey, rel: f.rel });
-    for (const f of files) mark[`${f.rootKey}|${f.rel}`] = `${f.mtime}|${f.size}`;
+    const todoKeys = new Set(todo.map((f) => `${f.rootKey}|${f.rel}`));
+    for (const f of todo) {
+      // Record a file as processed only after its run actually finished, so a
+      // failed or skipped refresh is retried instead of being lost forever.
+      if (await handle({ rootKey: f.rootKey, rel: f.rel })) mark[`${f.rootKey}|${f.rel}`] = `${f.mtime}|${f.size}`;
+    }
+    for (const f of files) if (!todoKeys.has(`${f.rootKey}|${f.rel}`)) mark[`${f.rootKey}|${f.rel}`] = `${f.mtime}|${f.size}`;
     localStorage.setItem(MARK_KEY, JSON.stringify(mark));
   };
   void sweep();
+
+  // While a turn runs, the file is the source of truth. The change feed is
+  // event-driven and can miss the tail of a stream (or a busy hand-off); an
+  // explicit per-second stat of the ACTIVE canvas's subscribed files closes
+  // that gap. The processed stamp advances only after the import run ends,
+  // so a failed read is retried rather than silently marked as seen.
+  const FOLLOW_ROOTS: Record<string, string> = { codex: 'codex-sessions', 'claude-code': 'claude-projects', pi: 'pi-sessions' };
+  const FOLLOW_MS = 1000;
+  const followedFiles = new Map<string, { rootKey: string; rel: string }>();
+  const processedStamps = new Map<string, string>();
+  let following = false;
+  const followActiveSessions = async (): Promise<void> => {
+    if (following) return;
+    following = true;
+    try {
+      const { useProjects } = await import('../../store/projects');
+      const { projects, activeId } = useProjects.getState();
+      const meta = projects.find((p) => p.id === activeId);
+      const ss = meta?.sourceSession;
+      if (!ss) return;
+      const entries = [ss, ...(ss.chapters ?? []), ...(ss.branches ?? [])]
+        .filter((e) => e.sessionId && FOLLOW_ROOTS[e.runner]);
+      for (const entry of entries) {
+        const rootKey = FOLLOW_ROOTS[entry.runner];
+        const key = `${entry.runner}|${entry.sessionId}`;
+        let file = followedFiles.get(key);
+        if (!file) {
+          const files = await bridge.list(rootKey).catch(() => []);
+          const hit = pickSessionFile(files, entry.sessionId);
+          if (!hit) continue;
+          file = { rootKey, rel: hit.rel };
+          followedFiles.set(key, file);
+        }
+        const st = bridge.stat
+          ? await bridge.stat(file.rootKey, file.rel).catch(() => null)
+          : (await bridge.list(file.rootKey).catch(() => [])).find((f) => f.rel === file!.rel) ?? null;
+        if (!st) { followedFiles.delete(key); continue; }
+        const stamp = `${st.mtime}|${st.size}`;
+        if (processedStamps.get(key) === stamp) continue;
+        if (await handle({ rootKey: file.rootKey, rel: file.rel })) processedStamps.set(key, stamp);
+      }
+    } finally {
+      following = false;
+    }
+  };
+  window.setInterval(() => { void followActiveSessions(); }, FOLLOW_MS);
+  void followActiveSessions();
 }

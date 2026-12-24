@@ -32,6 +32,8 @@ interface DesktopSessionsBridge {
   addRoot: () => Promise<SessionRoot | null>;
   removeRoot: (key: string) => Promise<void>;
   list: (rootKey: string) => Promise<{ rel: string; size: number; mtime: number }[]>;
+  /** One file's current size and mtime, without walking its whole root. */
+  stat?: (rootKey: string, rel: string) => Promise<{ size: number; mtime: number } | null>;
   head: (rootKey: string, rel: string, bytes: number) => Promise<string>;
   read: (rootKey: string, rel: string) => Promise<string>;
   /** Line-aligned chunked read — the road for sessions too big for one string. */

@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('desktopSessions', {
   addRoot: () => ipcRenderer.invoke('sessions:add-root'),
   removeRoot: (key) => ipcRenderer.invoke('sessions:remove-root', key),
   list: (rootKey) => ipcRenderer.invoke('sessions:list', rootKey),
+  stat: (rootKey, rel) => ipcRenderer.invoke('sessions:stat', rootKey, rel),
   head: (rootKey, rel, bytes) => ipcRenderer.invoke('sessions:head', rootKey, rel, bytes),
   read: (rootKey, rel) => ipcRenderer.invoke('sessions:read', rootKey, rel),
   readRange: (rootKey, rel, start, length) => ipcRenderer.invoke('sessions:read-range', rootKey, rel, start, length),

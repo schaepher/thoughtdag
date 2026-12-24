@@ -171,12 +171,12 @@ export function installDshSessionsBridge(apiBase: string): void {
   // full listings only these are stat'd — a few calls, not a walk of every root
   const hot = new Map<string, { rootKey: string; rel: string; mtime: number }>();
   let lastFullListing = 0;
-  const noteFile = (rootKey: string, f: FileEntry): void => {
+  const noteFile = (rootKey: string, f: FileEntry, notify = true): void => {
     const k = `${rootKey}|${f.rel}`;
     const prev = fileMtimes.get(k);
     fileMtimes.set(k, f.mtime);
     if (Date.now() - f.mtime < HOT_WINDOW_MS) hot.set(k, { rootKey, rel: f.rel, mtime: f.mtime }); else hot.delete(k);
-    if (prev !== undefined && f.mtime > prev) for (const cb of listeners) cb({ rootKey, rel: f.rel });
+    if (notify && prev !== undefined && f.mtime > prev) for (const cb of listeners) cb({ rootKey, rel: f.rel });
   };
   const poll = async (): Promise<void> => {
     const full = Date.now() - lastFullListing >= LIST_EVERY_MS;
@@ -227,10 +227,24 @@ export function installDshSessionsBridge(apiBase: string): void {
     list: async (rootKey: string): Promise<Listed[]> => {
       if (rootKey !== ROOT_KEY) {
         const files = await listFiles(rootKey);
-        for (const f of files) fileMtimes.set(`${rootKey}|${f.rel}`, f.mtime);
+        // A canvas switch lists files to catch up; remember the recent ones
+        // so the per-second stat pass can follow their growth. No change
+        // callback here: the sweep itself is doing the catch-up.
+        for (const f of files) noteFile(rootKey, f, false);
         return files;
       }
       return (await refreshIndex()).map((e) => ({ rel: relOf(e.id), size: e.size, mtime: e.mtime }));
+    },
+    stat: async (rootKey, rel) => {
+      if (rootKey === ROOT_KEY) {
+        const id = idOf(rel);
+        const e = id ? (index.get(id) ?? (await refreshIndex(), index.get(id))) : undefined;
+        return e ? { size: e.size, mtime: e.mtime } : null;
+      }
+      try {
+        const r = await json<{ size: number; mtime: number } | null>(fileUrl(rootKey, 'stat', rel));
+        return r;
+      } catch { return null; }
     },
     head: async (rootKey, rel, bytes) => {
       if (rootKey !== ROOT_KEY) return text(fileUrl(rootKey, 'head', rel, `&bytes=${Math.max(1024, bytes | 0)}`)).catch(() => '');

@@ -51,6 +51,11 @@ async function headOfFile(abs, bytes) {
   try { const buf = Buffer.alloc(n); const { bytesRead } = await fh.read(buf, 0, n, 0); return buf.subarray(0, bytesRead).toString('utf8'); } finally { await fh.close(); }
 }
 
+async function statOfFile(abs) {
+  const st = await stat(abs).catch(() => null);
+  return st ? { size: st.size, mtime: st.mtimeMs } : null;
+}
+
 async function rangeOfFile(abs, start, length) {
   const fh = await open(abs, 'r');
   try {
@@ -79,11 +84,12 @@ async function handleSessions(req, res, sub) {
       for (const [key, dir] of Object.entries(FILE_ROOTS)) roots.push({ key, path: dir, builtin: true, exists: await stat(dir).then((st) => st.isDirectory()).catch(() => false) });
       return json(200, { roots });
     }
-    const m = /^\/roots\/([a-z-]+)\/(list|head|read|range)$/.exec(p);
+    const m = /^\/roots\/([a-z-]+)\/(list|head|read|range|stat)$/.exec(p);
     if (!m || req.method !== 'GET') return false;
     const key = m[1];
     if (m[2] === 'list') return json(200, { files: await listRoot(key) });
     const abs = fileInRoot(key, url.searchParams.get('rel') ?? '');
+    if (m[2] === 'stat') return json(200, await statOfFile(abs));
     if (m[2] === 'head') return text('text/plain; charset=utf-8', await headOfFile(abs, Number(url.searchParams.get('bytes')) || 16384).catch(() => ''));
     if (m[2] === 'read') {
       const st = await stat(abs).catch(() => null);

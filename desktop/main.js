@@ -522,6 +522,13 @@ function setupSessionAtlas() {
     return { ok: true };
   });
 
+  ipcMain.handle('sessions:stat', async (_e, rootKey, rel) => {
+    try {
+      const st = await fsp.stat(resolveInRoot(rootKey, String(rel ?? '')));
+      return { size: st.size, mtime: st.mtimeMs };
+    } catch { return null; }
+  });
+
   ipcMain.handle('sessions:head', async (_e, rootKey, rel, bytes) => {
     if (typeof rel === 'string' && rel.endsWith('.zstd')) {
       // A prefix, not the whole log: the atlas reads one head per session and
