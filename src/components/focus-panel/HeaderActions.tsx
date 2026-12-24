@@ -20,6 +20,10 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
   const setSelectedNodeId = useStore((s) => s.setSelectedNodeId);
   const setNodeModel = useStore((s) => s.setNodeModel);
   const nodeModel = useStore((s) => s.nodes.find((n) => n.id === nodeId)?.data.model);
+  const specialNode = useStore((s) => {
+    const k = s.nodes.find((n) => n.id === nodeId)?.data.stepKind;
+    return k === 'handoff' || k === 'handover';
+  });
   const setArchived = useStore((s) => s.setArchived);
   const isArchived = useStore((s) => !!s.nodes.find((n) => n.id === nodeId)?.data.archived);
   const nodeQuestion = useStore((s) => s.nodes.find((n) => n.id === nodeId)?.data.question ?? '');
@@ -71,7 +75,7 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
           <Square size={12} strokeWidth={1.75} fill="currentColor" />
           <span className="md:hidden">{t('actions.stop')}</span>
         </button>
-      ) : (
+      ) : !specialNode ? (
         <button
           onClick={() => void rerunNode(nodeId, {})}
           disabled={isLoading}
@@ -81,7 +85,7 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
           <RefreshCw size={16} strokeWidth={1.75} className={isLoading ? 'animate-spin' : ''} />
           <span className="md:hidden">{t('common.regenerate')}</span>
         </button>
-      )}
+      ) : null}
       <button
         onClick={() => setArchived([nodeId], !isArchived)}
         title={isArchived ? t('archive.restoreTitle') : t('archive.title')}
@@ -103,12 +107,16 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
         </button>
         {menuOpen && (
           <div className="absolute right-0 top-full mt-1 bg-card border border-line rounded-xl shadow-lg py-1 w-[210px] z-30 animate-fade-in">
-            <button className={menuItem} onClick={() => { setMenuOpen(false); setFanOutOpen(true); }} title={t('fanout.entryTitle')}>
-              <Split size={15} strokeWidth={1.75} /> {t('fanout.entry')}
-            </button>
-            <button className={menuItem} onClick={() => { setMenuOpen(false); void regenerate(nodeId); }} title={t('actions.regenBranchTitle')}>
-              <GitFork size={15} strokeWidth={1.75} /> {t('actions.regenBranch')}
-            </button>
+            {!specialNode && (
+              <button className={menuItem} onClick={() => { setMenuOpen(false); setFanOutOpen(true); }} title={t('fanout.entryTitle')}>
+                <Split size={15} strokeWidth={1.75} /> {t('fanout.entry')}
+              </button>
+            )}
+            {!specialNode && (
+              <button className={menuItem} onClick={() => { setMenuOpen(false); void regenerate(nodeId); }} title={t('actions.regenBranchTitle')}>
+                <GitFork size={15} strokeWidth={1.75} /> {t('actions.regenBranch')}
+              </button>
+            )}
             <button className={menuItem} onClick={() => { setMenuOpen(false); duplicateNode(nodeId); }}>
               <Copy size={15} strokeWidth={1.75} /> {t('common.duplicate')}
             </button>

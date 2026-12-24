@@ -15,21 +15,46 @@ import { t, fmt } from '../../i18n';
 import type { StoreState, LlmSlice, AddQuestionOptions } from '../types';
 import { condenseGuard } from '../../lib/condense-guard';
 import { isNotebook, notebookContext } from '../../lib/notebook';
+import { maybeAutoHandoff } from '../handoff-run';
 
 export const createLlmSlice: StateCreator<StoreState, [], [], LlmSlice> = (set, get) => ({
   addQuestion: async (question: string, opts: AddQuestionOptions = {}) => {
     if (condenseGuard()) return;
     // the ask is one step, recorded when its answer lands (settleNode); settle what came before it
     get().pushHistory();
-    const { parentId, branchContext, branchYRatio, inheritRole, rolePrompt, initialAttachments, excludeAllInheritedAttachments, mentions } = opts;
-    const id = generateId();
-    get().logEvent('ask', id, { chars: question.length, ...(parentId ? {} : { root: true }), ...(branchContext ? { branch: true } : {}) });
-    const isRoot = !parentId;
+    const { parentId: originalParentId, branchContext: originalBranchContext, branchYRatio: originalBranchYRatio, inheritRole, rolePrompt, initialAttachments, excludeAllInheritedAttachments, mentions } = opts;
+    let parentId = originalParentId;
+    let branchContext = originalBranchContext;
+    let branchYRatio = originalBranchYRatio;
     // Model follows the LINE, not the toolbar: a child inherits its parent's
     // pinned model, so a deepseek thread stays deepseek even while the
     // global picker sits on something else. No pin on the parent = keep
     // following the global pick (undefined), as before.
-    const inheritedModel = parentId ? get().nodes.find((n) => n.id === parentId)?.data.model : undefined;
+    let inheritedModel = parentId ? get().nodes.find((n) => n.id === parentId)?.data.model : undefined;
+    const id = generateId();
+    get().logEvent('ask', id, { chars: question.length, ...(originalParentId ? {} : { root: true }), ...(originalBranchContext ? { branch: true } : {}) });
+    // Before a long Codex/DSH line is asked to continue, the canvas may
+    // break it into handoff -> handover -> this request. The handoff and
+    // handover nodes run now, and the request hangs from the handover's new
+    // session; a branch's selected passage is carried into the handoff.
+    const handoff = await maybeAutoHandoff(set, get, {
+      parentId,
+      inheritedModel,
+      focus: question,
+      branchContext: originalBranchContext,
+      branchYRatio: originalBranchYRatio,
+    });
+    if (handoff && 'busy' in handoff) {
+      toast('info', t('handoff.busy'), 6000);
+      return;
+    }
+    if (handoff) {
+      parentId = handoff.parentId;
+      inheritedModel = handoff.model;
+      branchContext = undefined;
+      branchYRatio = undefined;
+    }
+    const isRoot = !parentId;
     const newNode: ThoughtNode = {
       id,
       type: 'thought',
@@ -427,6 +452,7 @@ export const createLlmSlice: StateCreator<StoreState, [], [], LlmSlice> = (set, 
   regenerate: async (nodeId: string) => {
     const node = get().nodes.find((n) => n.id === nodeId);
     if (!node) return;
+    if (node.data.stepKind === 'handoff' || node.data.stepKind === 'handover') return;
     get().pushHistory();
 
     // Find a structural parent (any incoming edge) for creating sibling

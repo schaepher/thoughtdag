@@ -3,6 +3,7 @@
 // read them, the boundary guard's tuning file. Used by the desktop shell,
 // the harness plugin host and the local server alike.
 'use strict';
+const os = require('node:os');
 const path = require('node:path');
 const fsp = require('node:fs/promises');
 
@@ -51,4 +52,18 @@ async function writeGuard(cwd, config) {
   return true;
 }
 
-module.exports = { workspaceFor, writeMaterials, writeGuard };
+/** Save a handoff document inside the OS temp directory. The renderer
+ *  supplies only a filename; the host owns the directory, so an old/buggy
+ *  client cannot write outside the handoff area. */
+async function writeHandoff(name, content) {
+  if (typeof content !== 'string') return { path: null };
+  const base = String(name ?? '').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'handoff.md';
+  const file = base.endsWith('.md') ? base : `${base}.md`;
+  const dir = path.join(os.tmpdir(), 'thoughtdag-handoffs');
+  await fsp.mkdir(dir, { recursive: true });
+  const target = path.join(dir, file);
+  await fsp.writeFile(target, content, { mode: 0o600 });
+  return { path: target };
+}
+
+module.exports = { workspaceFor, writeMaterials, writeGuard, writeHandoff };

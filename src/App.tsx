@@ -87,6 +87,7 @@ if (import.meta.env.DEV) void import('./lib/ladder-lab');
 import ReleaseNotesDialog from './components/ui/ReleaseNotesDialog';
 import AgentCwdChip from './components/ui/AgentCwdChip';
 import AgentPermissionChip from './components/ui/AgentPermissionChip';
+import AgentHandoffChip from './components/ui/AgentHandoffChip';
 import WaitingPill from './components/ui/WaitingPill';
 import { pluginUpdateCommand } from './lib/plugin-update';
 import { useT, t as ti, fmt, useI18n } from './i18n';
@@ -1332,6 +1333,8 @@ function Canvas() {
             if (data.archived) return minimapColors.archived;
             const sk = data.stepKind as string | undefined;
             if (sk === 'note') return '#D97706';
+            if (sk === 'handoff') return '#D97706';
+            if (sk === 'handover') return '#059669';
             if (sk === 'file' || sk === 'link') return '#64748B';
             if (Array.isArray(data.condensedFrom) && data.condensedFrom.length) return '#8B7CF0';
             return data.isRoot ? themePalette.accent : data.isBranch ? themePalette.warm : minimapColors.ordinary;
@@ -1775,6 +1778,7 @@ function Canvas() {
         {!isParadigm && <WaitingPill />}
         {!isParadigm && !isMobile && <AgentCwdChip />}
         {!isParadigm && !isMobile && <AgentPermissionChip />}
+        {!isParadigm && !isMobile && <AgentHandoffChip />}
         {!isParadigm && <ModelPicker />}
         {/* Landing convenience only: inside the canvas the picker's own
             empty state (Connect a model) is the door — no twin key icon. */}

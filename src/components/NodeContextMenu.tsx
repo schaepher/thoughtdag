@@ -29,7 +29,11 @@ export default function NodeContextMenu({ x, y, nodeId, onClose }: {
 
   if (!node) return null;
   const kind = node.data.stepKind;
-  const isContent = !!kind; // note / file / link / frame
+  // Handoff/handover are real chain turns, not material: keep the Q&A menu
+  // (open panel, copy the document) for them while other typed nodes stay
+  // in the content/material menu.
+  const isSpecial = kind === 'handoff' || kind === 'handover';
+  const isContent = !!kind && !isSpecial; // note / file / link / frame
   const hasResponse = !isContent && !!node.data.response && !node.data.isLoading;
   const copyText = isContent
     ? (kind === 'note' || kind === 'link' ? node.data.question : '')
@@ -66,17 +70,17 @@ export default function NodeContextMenu({ x, y, nodeId, onClose }: {
           <Maximize2 size={14} strokeWidth={1.75} className={icon} /> {t('ctx.readingView')}
         </button>
       )}
-      {hasResponse && (
+      {hasResponse && !isSpecial && (
         <button className={item} onClick={run(() => { void useStore.getState().rerunNode(nodeId); })}>
           <RefreshCw size={14} strokeWidth={1.75} className={icon} /> {t('ctx.rerun')}
         </button>
       )}
-      {hasResponse && (
+      {hasResponse && !isSpecial && (
         <button className={item} title={ti('actions.regenBranchTitle')} onClick={run(() => { void useStore.getState().regenerate(nodeId); })}>
           <GitFork size={14} strokeWidth={1.75} className={icon} /> {t('ctx.regenBranch')}
         </button>
       )}
-      {hasResponse && (node.data.response?.length ?? 0) >= 400 && (
+      {hasResponse && !isSpecial && (node.data.response?.length ?? 0) >= 400 && (
         <button className={item} onClick={run(() => { void updateSummaries([nodeId]); })} data-reselect-ladder>
           <Layers size={14} strokeWidth={1.75} className={icon} /> {t('ctx.reselectLadder')}
         </button>

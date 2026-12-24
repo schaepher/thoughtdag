@@ -13,7 +13,7 @@ const CONTENT_KINDS = new Set(['note', 'file', 'link']);
 
 export function isTurnNode(n: ThoughtNode): boolean {
   const k = n.data.stepKind;
-  if (k === 'frame' || (k && CONTENT_KINDS.has(k))) return false;
+  if (k === 'frame' || k === 'handoff' || k === 'handover' || (k && CONTENT_KINDS.has(k))) return false;
   if (n.data.isEvaluator) return false;
   // a human/step turn carries a question or response; an empty ask node
   // (awaiting input) is not yet a committed turn

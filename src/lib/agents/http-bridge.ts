@@ -71,6 +71,7 @@ export async function installAgentsHttpBridge(apiBase: string): Promise<boolean>
     pickCwd: () => pickThroughHarness(),
     guardWrite: async (cwd, config) => (await post<{ ok: boolean }>('/agents/guard', { cwd, config })).ok,
     writeMaterials: async (cwd, files) => post('/agents/materials', { cwd, files }),
+    writeHandoff: async (name, content) => post('/agents/handoff', { name, content }),
     ...(Object.prototype.hasOwnProperty.call(available, 'dsh') ? {
       dshSessionMeta: async (sessionId: string) => {
         const r = await fetch(api + '/agents/dsh/session-meta?sessionId=' + encodeURIComponent(sessionId), { credentials: 'same-origin' });

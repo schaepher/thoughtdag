@@ -853,6 +853,7 @@ function setupAgents() {
     return r.canceled || !r.filePaths?.[0] ? null : r.filePaths[0];
   });
   ipcMain.handle('agents:write-materials', async (_e, cwd, files) => agentOps.writeMaterials(cwd, files));
+  ipcMain.handle('agents:write-handoff', async (_e, name, content) => agentOps.writeHandoff(name, content));
 
   // ── the why layer: what was asked, answered and remembered across the local agents ──
   ipcMain.handle('why:status', async () => {

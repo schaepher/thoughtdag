@@ -345,6 +345,23 @@ textarea:focus-visible {
   border-color: color-mix(in srgb, var(--color-warm) 45%, var(--color-line));
 }
 
+/* Handoff / handover: machine-written boundary cards on the main chain. */
+.handoff-node::before {
+  background: #d97706;
+}
+
+.handoff-node {
+  border-color: color-mix(in srgb, #d97706 40%, var(--color-line));
+}
+
+.handover-node::before {
+  background: #059669;
+}
+
+.handover-node {
+  border-color: color-mix(in srgb, #059669 35%, var(--color-line));
+}
+
 /* Connection handles: small dot, generous finger. The visible dot stays
    subtle; an invisible halo makes the grab/drop target ~3x larger, and the
    -lg variant compensates when the canvas is zoomed out (wiring across
@@ -624,6 +641,8 @@ body.tdag-connecting, body.tdag-connecting * {
 .map-node.orange-node { border-color: color-mix(in srgb, var(--color-warm) 88%, var(--color-line)); }
 .map-node.evaluator-node { border-color: color-mix(in srgb, var(--color-watch) 82%, var(--color-line)); }
 .map-node.human-node { border-color: color-mix(in srgb, #d97706 82%, var(--color-line)); }
+.map-node.handoff-node { border-color: color-mix(in srgb, #d97706 78%, var(--color-line)); }
+.map-node.handover-node { border-color: color-mix(in srgb, #059669 72%, var(--color-line)); }
 
 /* Global fast tooltip (replaces the browser's sluggish native title) */
 .tdag-tooltip {

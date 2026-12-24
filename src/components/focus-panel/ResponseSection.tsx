@@ -46,6 +46,7 @@ export default function ResponseSection({
   const exploreMarksKey = useStore((s) => collectExploreMarksKey(nodeId, s.nodes, s.edges));
   const exploreMarks = useMemo(() => JSON.parse(exploreMarksKey) as ExploreMark[], [exploreMarksKey]);
   const t = useT();
+  const specialNode = data.stepKind === 'handoff' || data.stepKind === 'handover';
   const exploreSpecs = exploreMarks.map((m) => ({
     text: m.text,
     nodeId: m.nodeId,
@@ -255,7 +256,7 @@ export default function ResponseSection({
           the header's ⋯ menu */}
       {data.response && !data.isLoading && !data.isEditingResponse && !data.generationFailed && (
         <div className="mt-2 flex items-center gap-0.5 text-ink-faint">
-          {!isViewerMode && <button
+          {!isViewerMode && !specialNode && <button
             onClick={() => void rerunNode(nodeId, {})}
             className="rounded-full w-7 h-7 flex items-center justify-center hover:text-accent hover:bg-wash transition-colors"
             title={t('common.regenerate')}
@@ -269,7 +270,7 @@ export default function ResponseSection({
           >
             <Copy size={14} strokeWidth={1.75} />
           </button>
-          {!isViewerMode && (
+          {!isViewerMode && !specialNode && (
             <button
               onClick={startEditResponse}
               className="rounded-full w-7 h-7 flex items-center justify-center hover:text-accent hover:bg-wash transition-colors"

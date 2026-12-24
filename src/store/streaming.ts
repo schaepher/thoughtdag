@@ -574,7 +574,9 @@ export async function runNodeGeneration(
     // The ladder sees the thread as its own plaques (lib/ladder-context.ts), not the compiled conversation: in the
     // 09-27 comparison the two read alike, and resending the conversation cost several times the plaque lines. Every
     // route (API model, agent, harness) and every later update (right-click, lasso) thus writes from the same view.
-    generateSummary(nodeId, question, response, get().setSummary, collectMapLines(nodeId, get().nodes, get().edges), { model: harnessRoute || agentRoute ? undefined : requestedModel, set: get().setLadder, ...ladderContextFor(nodeId, get().nodes, get().edges) });
+    if (selfData?.stepKind !== 'handoff' && selfData?.stepKind !== 'handover') {
+      generateSummary(nodeId, question, response, get().setSummary, collectMapLines(nodeId, get().nodes, get().edges), { model: harnessRoute || agentRoute ? undefined : requestedModel, set: get().setLadder, ...ladderContextFor(nodeId, get().nodes, get().edges) });
+    }
     if (!selfData?.stepKind && !selfData?.digestOf) {
       // the memory judge counts its writes per canvas (#47); the project
       // store imports this module, so it is reached lazily here

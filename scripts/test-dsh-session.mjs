@@ -109,6 +109,29 @@ ok('a page-generated DSH turn continues its own session', r?.continue === true &
 r = await agentOutbound('claude/claude-code/opus', 'N');
 ok('another runtime is unaffected', r?.sessionPath === undefined && r?.sessionId === undefined, JSON.stringify(r));
 
+// ── handoff / handover routes ──
+globalThis.__canvas = {
+  nodes: [
+    { id: 'P', data: { question: 'p', response: 'p', agentSession: { runtime: 'dsh', sessionId: S, sessionFile: null, cwd: CWD, continued: true } } },
+    { id: 'HO', data: { question: 'handover', response: '', stepKind: 'handover' } },
+  ],
+  edges: [{ id: 'P-HO', source: 'P', target: 'HO' }],
+};
+globalThis.__projects = { activeId: 'p1', projects: [{ id: 'p1' }] };
+globalThis.window = { desktopAgents: { workspace: async () => WS } };
+r = await agentOutbound('dsh/lm/qwen3', 'HO');
+ok('a handover starts a fresh DSH session in the parent cwd', !!r && r.cwd === CWD && !r.sessionId && !r.sessionPath && !r.continue, JSON.stringify(r));
+
+const NEW_S = 'session-22222222-2222-4222-8222-222222222222';
+r = await askedAt(['H'], {
+  ledger: false,
+  extraNodes: [{
+    id: 'H', data: { question: 'handover', response: 'ready', stepKind: 'handover', agentSession: { runtime: 'dsh', sessionId: NEW_S, sessionFile: null, cwd: CWD, continued: true } },
+    importSource: { runner: 'dsh', sessionId: NEW_S, itemIds: ['u'], cwd: CWD },
+  }],
+});
+ok('the request after a handover continues the new DSH session', r?.continue === true && r.sessionId === NEW_S && !r.forkEntryId, JSON.stringify(r));
+
 // ── 3. adoption through the local harness bridge ──
 let readRel = null;
 globalThis.__canvas = {
@@ -141,6 +164,36 @@ const adopted = await adoptAgentTurn('N', {
 ok('adoption reads through the bridge by session id', adopted === true && readRel === `dsh-sessions|${S}/session.jsonl.zstd`, String(readRel));
 ok('the node carries the DSH provenance', globalThis.__canvas.nodes[0].data.importSource?.runner === 'dsh', JSON.stringify(globalThis.__canvas.nodes[0].data.importSource));
 ok('the node keeps the process narration from the adopted turn', globalThis.__canvas.nodes[0].data.processText === 'checking', JSON.stringify(globalThis.__canvas.nodes[0].data.processText));
+
+// A handoff node is labelled in the canvas, but its adopted turn carries the
+// full handoff prompt. Adoption must stamp provenance without replacing the
+// label (and must not make the live mirror treat it as an unmatched turn).
+const HANDOFF_PROMPT = 'Write a handoff document so a fresh agent session can take over this work. ' + 'x'.repeat(300);
+globalThis.__canvas = {
+  nodes: [{ id: 'H', data: { question: 'Handoff', response: 'the document', stepKind: 'handoff' } }],
+  edges: [],
+};
+globalThis.__projects = { activeId: null, projects: [] };
+globalThis.__conv = {
+  sessionId: S,
+  build: () => ({
+    nodes: [{
+      id: 'T',
+      data: {
+        question: HANDOFF_PROMPT, response: 'the document', attachments: [], reasoningTokens: [],
+        importSource: { runner: 'dsh', sessionId: S, itemIds: ['h-u'], cwd: CWD },
+        source: { question: HANDOFF_PROMPT, response: 'the document' },
+      },
+    }],
+  }),
+};
+const adoptedHandoff = await adoptAgentTurn('H', {
+  runtime: 'dsh', sessionId: S, sessionFile: `/home/me/.dsh/sessions/--work-project--/${S}/session.v4.jsonl.zstd`, cwd: CWD,
+}, HANDOFF_PROMPT);
+ok('a handoff turn keeps its label and gains provenance',
+  adoptedHandoff === true && globalThis.__canvas.nodes[0].data.question === 'Handoff'
+  && globalThis.__canvas.nodes[0].data.importSource?.itemIds?.[0] === 'h-u',
+  JSON.stringify({ q: globalThis.__canvas.nodes[0].data.question, src: globalThis.__canvas.nodes[0].data.importSource }));
 
 assertCleanup();
 function assertCleanup() {

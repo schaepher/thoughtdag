@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('desktopAgents', {
   guardWrite: (cwd, config) => ipcRenderer.invoke('agents:guard-write', cwd, config),
   pickCwd: () => ipcRenderer.invoke('agents:pick-cwd'),
   writeMaterials: (cwd, files) => ipcRenderer.invoke('agents:write-materials', cwd, files),
+  writeHandoff: (name, content) => ipcRenderer.invoke('agents:write-handoff', name, content),
   dshSessionMeta: (sessionId) => ipcRenderer.invoke('agents:dsh-session-meta', sessionId),
   dshSessionName: (sessionId, name, cwd) => ipcRenderer.invoke('agents:dsh-session-name', sessionId, name, cwd),
   onEvent: (cb) => { ipcRenderer.on('agents:event', (_e, payload) => cb(payload)); },

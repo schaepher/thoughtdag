@@ -58,6 +58,7 @@ Guide: [Merge, highlight, and condense](/guides/organize)
 - Thinking mode in the ask box: default (nothing added), off where the model allows it, or one of its own levels; snapshotted per node like the search switches. Built-in readings cover DeepSeek V4, GLM, Qwen3, GPT-5/o-series and Gemini; the model list's brain button declares any model's levels and the exact JSON fields to add to the request.
 - Web search, scholarly search, vision routing, and local/remote MCP tools.
 - Inherited/set/reset node roles and editable role library.
+- Auto handoff on Codex and DeepSeek Harness turns: after a configurable number of completed turns, the next request first writes a handoff document following the handoff skill (saved in the OS temp directory), a handover node confirms the takeover in a brand-new session, and the request continues there.
 - Memory as documents: a preferences and an identity document rewritten as facts arrive (with changelog and undo), one dossier per topic written from the labelled conversations (what it is, decisions, where it stands, still open; every line sourced), an inbox for project facts no topic claimed, and the other agents' memory files as read-only sources.
 - Recall on an ask: the question's topics bring their dossiers in whole; a detail question adds verbatim excerpts ranked by relevance; every item listed with its cost, removable; three amounts (lean, standard, generous).
 - Related conversations per node: the node's terms and topics as chips, model-proposed expansion, cards with open and cite.

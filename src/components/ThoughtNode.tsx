@@ -2,7 +2,7 @@ import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { describeModel } from '../lib/use-models';
 import { toolFingerprint, turnComposition, footprint, conclusionOf } from '../lib/turn-insight';
 import { Handle, Position, useReactFlow, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { AlertTriangle, Archive, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, GitBranch, Globe, Hourglass, Minimize2, Paperclip, RefreshCw, Send, Split, Square, Star, Trash2, UserRound, X, Pencil } from 'lucide-react';
+import { AlertTriangle, Archive, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, FileInput, FileOutput, GitBranch, Globe, Hourglass, Minimize2, Paperclip, RefreshCw, Send, Split, Square, Star, Trash2, UserRound, X, Pencil } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 
 /** A tool's status line standing in for the answer while it runs (see
@@ -100,6 +100,9 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
 
   // ── Paradigm run semantics (instantiated human/prompt steps) ──
   const isHuman = data.stepKind === 'human';
+  const isHandoff = data.stepKind === 'handoff';
+  const isHandover = data.stepKind === 'handover';
+  const isSpecial = isHandoff || isHandover;
   // Awaiting its own question (empty ask node / human turn): shared
   // predicate — the focus panel derives the same state from it.
   const awaiting = awaitingInput(data);
@@ -449,8 +452,10 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
       className={glyphTier
         ? `w-[520px] animate-fade-in transition-all duration-200 ${isBeacon ? 'beacon-node ' : ''}${data.archived ? 'opacity-35 saturate-50 ' : ''}${selectedNodeId === id ? 'glyph-selected ' : ''}`
         : `thought-node relative rounded-xl w-[520px] animate-fade-in transition-all duration-200 ${isBeacon ? 'beacon-node ' : ''}${zoomedOut ? 'map-node ' : ''}${condenseLit ? 'condense-lit ' : ''}${data.archived ? 'opacity-35 saturate-50 ' : ''}${isWaitingUpstream ? 'opacity-60 ' : ''}${
-        data.isEvaluator ? 'evaluator-node' : isHuman ? 'human-node' : isBranch ? 'orange-node' : isRoot ? 'root-node' : 'branch-node'
+        data.isEvaluator ? 'evaluator-node' : isHuman ? 'human-node' : isHandoff ? 'handoff-node' : isHandover ? 'handover-node' : isBranch ? 'orange-node' : isRoot ? 'root-node' : 'branch-node'
       } ${data.isLoading ? 'loading-border' : ''} ${selectedNodeId === id ? 'ring-2 ring-accent !border-accent selected-glow' : ''} ${isDropTarget ? 'ring-2 ring-accent/50 ring-dashed' : ''}`}
+      data-handoff-node={isHandoff ? '' : undefined}
+      data-handover-node={isHandover ? '' : undefined}
       onClick={() => setSelectedNodeId(id)}
       onDoubleClick={() => {
         // Double-click opens the panel (single click only selects); inner
@@ -652,6 +657,16 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
           {isHuman && (
             <span className="text-2xs bg-warm/10 text-warm px-1.5 py-0.5 rounded-md flex items-center gap-1 font-medium">
               <UserRound size={11} strokeWidth={1.75} /> {isAwaitingHuman ? t('paradigm.yourTurn') : t('paradigm.kind.human')}
+            </span>
+          )}
+          {isHandoff && (
+            <span className="text-2xs bg-amber-500/10 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded-md flex items-center gap-1 font-medium" title={t('handoff.nodeTitle')} data-handoff-badge>
+              <FileOutput size={11} strokeWidth={1.75} /> {t('handoff.nodeLabel')}
+            </span>
+          )}
+          {isHandover && (
+            <span className="text-2xs bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded-md flex items-center gap-1 font-medium" title={t('handoff.handoverTitle')} data-handover-badge>
+              <FileInput size={11} strokeWidth={1.75} /> {t('handoff.handoverLabel')}
             </span>
           )}
           {isWaitingUpstream && (
@@ -948,6 +963,19 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
             )
           )}
 
+          {data.handoffFile && !data.isLoading && (
+            <button
+              onClick={(e) => { e.stopPropagation(); void copyText(data.handoffFile!); }}
+              title={t('handoff.copyFile')}
+              className="mt-2 w-full min-w-0 text-left px-3 py-1.5 rounded-lg bg-wash/60 hover:bg-wash text-2xs text-ink-muted flex items-center gap-1.5 transition-colors"
+              data-handoff-file
+            >
+              <FileOutput size={12} strokeWidth={1.75} className="shrink-0" />
+              <span className="shrink-0">{t('handoff.file')}</span>
+              <span className="truncate font-mono">{data.handoffFile}</span>
+            </button>
+          )}
+
           {/* Fan-out placeholder: the human decides when to expand */}
           {data.stepKind === 'fanout' && !hasFanoutChildren && !data.isLoading && (
             <div className="mt-2">
@@ -992,7 +1020,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
               place; the sibling-branch variant lives in the panel's ⋯ menu) */}
           {data.response && !data.isLoading && !data.isEditingResponse && !isHuman && !isAwaitingAsk && !data.generationFailed && (
             <div className="mt-1.5 flex items-center gap-0.5 text-ink-faint">
-              {!isViewerMode && (
+              {!isViewerMode && !isSpecial && (
                 <button
                   onClick={(e) => { e.stopPropagation(); void rerunNode(id, {}); }}
                   className={`rounded-full w-6 h-6 flex items-center justify-center transition-colors ${data.isEvaluator ? 'hover:text-watch hover:bg-red-50' : 'hover:text-accent hover:bg-wash'}`}
@@ -1008,7 +1036,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
               >
                 <Copy size={13} strokeWidth={1.75} />
               </button>
-              {!isViewerMode && (
+              {!isViewerMode && !isSpecial && (
                 <button
                   onClick={(e) => { e.stopPropagation(); startEditResponse(); }}
                   className="rounded-full w-6 h-6 flex items-center justify-center hover:text-accent hover:bg-wash transition-colors"

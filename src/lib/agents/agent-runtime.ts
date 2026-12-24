@@ -202,6 +202,9 @@ export async function agentOutbound(model: string | undefined, nodeId?: string):
     const parentId = incoming[0].source;
     const parent = nodes.find((n) => n.id === parentId);
     const sessionCwd = parent?.data.agentSession?.cwd ?? parent?.data.importSource?.cwd ?? null;
+    // A handover node is the boundary of a fresh session: it receives the
+    // handoff document and must never resume the session before it.
+    if (nodes.find((n) => n.id === nodeId)?.data.stepKind === 'handover') return { cwd: sessionCwd ?? choice.cwd };
     if (sessionCwd && sessionCwd !== choice.cwd) return { cwd: choice.cwd };
     const entries = ss ? [ss, ...(ss.chapters ?? []), ...(ss.branches ?? [])].filter((e) => e.runner === runtime && e.sessionId) : [];
     const entry = entries.find((e) => e.tailNodeId === parentId);
@@ -457,8 +460,11 @@ export async function agentCallStream(
   const { question, context } = compileForAgent(messages);
   await writeGuard(cwd);
   const continuing = !!route?.continue && (!!route?.sessionPath || !!route?.sessionId);
-  const materials = continuing ? '' : await materialsToDisk(nodeId, cwd);
-  const ahead = continuing ? '' : [context, materials].filter(Boolean).join('\n\n');
+  // A handover's new session receives the handoff document only; no
+  // compiled canvas history or material notes leak into it.
+  const freshHandover = useStore.getState().nodes.find((n) => n.id === nodeId)?.data.stepKind === 'handover';
+  const materials = continuing || freshHandover ? '' : await materialsToDisk(nodeId, cwd);
+  const ahead = continuing || freshHandover ? '' : [context, materials].filter(Boolean).join('\n\n');
   const prompt = ahead ? `${ahead}\n\n---\n\n${question}` : question;
   const effort = useUiStore.getState().agentEffort || undefined;
   // what this conversation already allowed for good: every 'allowed-session'

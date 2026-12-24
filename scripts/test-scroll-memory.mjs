@@ -181,6 +181,7 @@ const LLM_STUBS = {
   i18n: `export const t = (k) => k; export const fmt = (s) => s;`,
   'condense-guard': `export const condenseGuard = () => false;`,
   notebook: `export const isNotebook = () => false; export const notebookContext = () => [];`,
+  'handoff-run': `export const maybeAutoHandoff = async () => null;`,
   canonical: `
     export const unsubscribeOrphanedSessions = () => {
       globalThis.__unsubscribedCount = (globalThis.__unsubscribedCount ?? 0) + 1;
@@ -219,7 +220,7 @@ const llmBundle = await build({
     name: 'llm-stubs',
     setup(b) {
       b.onResolve(
-        { filter: /(utils|layout|context-builder|streaming|ui-store|stale-judge|i18n|condense-guard|notebook|atlas\/canonical)$/ },
+        { filter: /(utils|layout|context-builder|streaming|ui-store|stale-judge|i18n|condense-guard|notebook|handoff-run|atlas\/canonical)$/ },
         (a) => ({ path: a.path.split('/').pop(), namespace: 'llm-stub' }),
       );
       b.onLoad({ filter: /.*/, namespace: 'llm-stub' }, (a) => ({

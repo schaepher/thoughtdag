@@ -50,6 +50,9 @@ export interface ProjectMeta {
       step outside the working directory (default), or let everything
       through; `allow` lists directories that never ask. */
   agentGuard?: { mode: AgentPermissionMode; allow: string[] };
+  /** Auto-handoff after this many completed Q&A turns on the current chain
+      (0 or absent = off). Applies to Codex and DSH agent turns. */
+  handoffTurns?: number;
   /** Archived = hidden from the dropdown and Recent work, data untouched.
       Tidying and destroying are different verbs. */
   archived?: boolean;
@@ -292,6 +295,14 @@ export async function setProjectAgentCwd(id: string, cwd: string | undefined): P
 export async function setProjectAgentGuard(id: string, guard: { mode: AgentPermissionMode; allow: string[] } | undefined): Promise<void> {
   useProjects.setState((s) => ({
     projects: s.projects.map((p) => (p.id === id ? { ...p, agentGuard: guard } : p)),
+  }));
+  await saveMeta();
+}
+
+export async function setProjectHandoffTurns(id: string, turns: number | undefined): Promise<void> {
+  const n = Number.isFinite(turns) ? Math.max(0, Math.min(500, Math.trunc(turns!))) : 0;
+  useProjects.setState((s) => ({
+    projects: s.projects.map((p) => (p.id === id ? { ...p, handoffTurns: n > 0 ? n : undefined } : p)),
   }));
   await saveMeta();
 }

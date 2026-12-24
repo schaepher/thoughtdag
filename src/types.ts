@@ -321,7 +321,7 @@ export interface ThoughtData extends Record<string, unknown> {
   // instantiate; 'fanout' also marks fan-out placeholders.
   // 'frame' = a labeled background region (spatial annotation) — no handles,
   // never in context, ignored by layout; the wayfinding primitive.
-  stepKind?: 'human' | 'prompt' | 'note' | 'file' | 'link' | 'frame' | 'step' | 'fanout' | 'review' | 'synthesis';
+  stepKind?: 'human' | 'prompt' | 'note' | 'file' | 'link' | 'frame' | 'step' | 'fanout' | 'review' | 'synthesis' | 'handoff' | 'handover';
   /** Provenance of a node imported from an external runner session (the
       continuity layer's read direction). Source sessions stay read-only;
       these ids let a future continuation point back at native items. */
@@ -340,6 +340,14 @@ export interface ThoughtData extends Record<string, unknown> {
   /** Importer-owned annotation (e.g. a compaction marker) — not a Q&A turn,
       and never part of the turn ledger. */
   importAnnotation?: string;
+  /** A handoff node's generated document as saved in the OS temp directory. */
+  handoffFile?: string;
+  /** The exact prompt that produced a handoff or handover node (regenerate uses it). */
+  handoffPrompt?: string;
+  /** What the next session was going to handle when the handoff was written. */
+  handoffFocus?: string;
+  /** A handover node's source handoff node, for provenance in the detail panel. */
+  handoffSourceId?: string;
   /** Frozen snapshot of the SOURCE projection at import time. The working
       question/response fields are free to iterate; this never changes, so
       "has this node diverged from its source?" is a field comparison, and

@@ -146,6 +146,8 @@ interface DesktopAgentsBridge {
   guardWrite(cwd: string, config: { mode: 'ask' | 'auto' | 'allow'; allow: string[] }): Promise<boolean>;
   /** the canvas's materials written under <cwd>/.thoughtdag/materials */
   writeMaterials(cwd: string, files: { name: string; content: string; encoding?: 'utf8' | 'base64' }[]): Promise<{ dir: string | null; written: string[] }>;
+  /** a handoff document saved inside the OS temporary directory */
+  writeHandoff?(name: string, content: string): Promise<{ path: string | null }>;
   /** DSH session title, read from its session log / written through a resumed session. */
   dshSessionMeta?(sessionId: string): Promise<{ sessionId?: string; name?: string | null; cwd?: string | null } | null>;
   dshSessionName?(sessionId: string, name: string, cwd?: string | null): Promise<{ ok: boolean; error?: string; sessionId?: string; name?: string }>;

@@ -42,7 +42,7 @@ export const createEvaluatorSlice: StateCreator<StoreState, [], [], EvaluatorSli
     // In-place regenerate works for anything with a question — roots included
     // (their context is just role + question). Material/frames never generate.
     if (!node.data.question) return;
-    if (['note', 'file', 'link', 'frame'].includes(node.data.stepKind ?? '')) return;
+    if (['note', 'file', 'link', 'frame', 'handoff', 'handover'].includes(node.data.stepKind ?? '')) return;
 
     // Digest nodes regenerate through the digest prompt against the source
     // attachment's full extracted text — not the context walk (the walk

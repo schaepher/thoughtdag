@@ -29,6 +29,7 @@
     "test:zstd-head": "node scripts/test-zstd-head.mjs",
     "test:subagents": "node scripts/test-subagents.mjs",
     "test:turn-context": "node scripts/test-turn-context.mjs",
+    "test:handoff": "node scripts/test-handoff.mjs",
     "test:thinking": "node scripts/test-thinking.mjs",
     "test:harness-workspace": "node scripts/test-harness-workspace.mjs",
     "test:dsh-sessions": "node scripts/test-dsh-sessions.mjs",
