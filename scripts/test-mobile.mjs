@@ -90,8 +90,34 @@ async function phoneFlow(width, height) {
   await page.locator('[data-project-switcher]').click();
   const projectMenu = await page.locator('[data-project-menu]').boundingBox();
   check(`[${tag}] project menu stays inside the viewport`, projectMenu && projectMenu.x >= 0 && projectMenu.x + projectMenu.width <= width + 1 && projectMenu.y + projectMenu.height <= height + 1, JSON.stringify(bounds(projectMenu)));
-  await page.locator('[data-project-switcher]').click();
-  await page.waitForTimeout(200);
+  await page.locator('[data-open-atlas]').click();
+  await page.waitForSelector('[data-session-atlas]', { timeout: 10000 });
+  if (await page.evaluate(() => !!window.desktopSessions)) {
+    await page.locator('[data-atlas-session]').first().waitFor({ timeout: 12000 }).catch(() => {});
+  }
+  await page.waitForTimeout(400);
+  const atlasCard = await page.locator('[data-session-atlas] > div').first().boundingBox();
+  check(`[${tag}] Agent atlas fits the viewport`, atlasCard && atlasCard.x >= 0 && atlasCard.y >= 0 && atlasCard.x + atlasCard.width <= width + 1 && atlasCard.y + atlasCard.height <= height + 1, JSON.stringify(bounds(atlasCard)));
+  check(`[${tag}] Agent atlas has no horizontal overflow`, await page.locator('[data-session-atlas] > div').first().evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  check(`[${tag}] Agent atlas uses the mobile header`, await page.locator('[data-atlas-mobile-header]').isVisible());
+  const atlasTitle = await page.locator('[data-atlas-title]').boundingBox();
+  check(`[${tag}] Agent atlas title gets the full header width`, atlasCard && atlasTitle && atlasTitle.width >= atlasCard.width * 0.65, JSON.stringify(bounds(atlasTitle)));
+  check(`[${tag}] Agent atlas drops the desktop side rail`, await page.locator('[data-atlas-side]').count() === 0);
+  check(`[${tag}] Agent atlas shows the mobile folder rail`, await page.locator('[data-atlas-mobile-nav]').isVisible());
+  if (await page.locator('[data-atlas-session]').count()) {
+    const sessionGeom = await page.evaluate(() => {
+      const card = document.querySelector('[data-atlas-session]');
+      const info = card?.querySelector('[data-atlas-session-info]')?.getBoundingClientRect();
+      const actions = card?.querySelector('[data-atlas-session-actions]')?.getBoundingClientRect();
+      const actionButton = card?.querySelector('[data-atlas-session-actions] button')?.getBoundingClientRect();
+      const r = card?.getBoundingClientRect();
+      return { cardW: r?.width ?? 0, scrollW: card?.scrollWidth ?? 0, clientW: card?.clientWidth ?? 0, infoW: info?.width ?? 0, infoBottom: info?.bottom ?? 0, actionsW: actions?.width ?? 0, actionsTop: actions?.top ?? 0, buttonH: actionButton?.height ?? 0 };
+    });
+    check(`[${tag}] session card stacks info above actions`, sessionGeom.actionsTop >= sessionGeom.infoBottom - 1 && sessionGeom.infoW >= sessionGeom.cardW * 0.7 && sessionGeom.actionsW >= sessionGeom.cardW * 0.7, JSON.stringify(sessionGeom));
+    check(`[${tag}] session card keeps touch-sized actions and no overflow`, sessionGeom.buttonH >= 40 && sessionGeom.scrollW <= sessionGeom.clientW + 1, JSON.stringify(sessionGeom));
+  }
+  await page.locator('[data-atlas-close]').click();
+  await page.waitForTimeout(300);
 
   const pill = await page.locator('[data-map-dock]').boundingBox().catch(() => null);
   if (pill) check(`[${tag}] map dock stays above the bottom toolbar`, pill.y + pill.height <= toolbarBox.y + 1, JSON.stringify(bounds(pill)));

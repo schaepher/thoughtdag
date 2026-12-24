@@ -10,6 +10,7 @@ import { useProjects, switchProject, setProjectArchived, subscribedSessionIds } 
 import { useT, t as ti, fmt } from '../i18n';
 import { withSubagents } from '../lib/atlas/subagents';
 import { toast } from '../lib/ui-store';
+import { useIsMobile } from '../lib/use-mobile';
 
 // The session atlas: the external world's view. Project folders on the
 // left are cwd groups discovered across ALL runner stores — one folder can
@@ -154,6 +155,7 @@ function SourcesDialog({ roots, counts, onChanged, onClose }: {
 
 export default function SessionAtlas({ onClose, onSwitched, focusSessionId, initialTab }: { onClose: () => void; onSwitched: () => void; focusSessionId?: string; initialTab?: 'sessions' | 'memory' }) {
   const t = useT();
+  const isMobile = useIsMobile();
   // two pages of one surface: the conversations (this atlas) and memory —
   // ThoughtDAG's own library beside what the other agents wrote down. The
   // search box above both asks the why layer for the exact words.
@@ -267,6 +269,13 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
     return [...activeGroup.cards].sort(sorter);
   }, [activeGroup, sortKey, displayTitle]);
 
+  const recentProjects = useMemo(
+    () => [...projects].filter((p) => !p.archived).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6),
+    [projects],
+  );
+  const changedNew = [...changes.values()].filter((c) => c.kind === 'new').length;
+  const changedUpdated = [...changes.values()].filter((c) => c.kind === 'updated').length;
+
   const seen = (card: SessionCard) => {
     markSeen(card);
     setChanges((m) => { const n = new Map(m); n.delete(changeKeyOf(card)); return n; });
@@ -377,20 +386,18 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
   return createPortal(
     <div className="fixed inset-0 z-50 bg-ink/30 backdrop-blur-sm flex items-center justify-center p-6" data-session-atlas>
       <div className="bg-surface border border-line rounded-2xl shadow-2xl w-full max-w-[980px] h-[min(680px,90vh)] max-md:h-[calc(100dvh-16px)] flex flex-col overflow-hidden">
-        <div className="flex items-start gap-3 px-5 pt-4 pb-3 border-b border-line max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:pt-3">
+        {!isMobile && (
+        <div className="flex items-start gap-3 px-5 pt-4 pb-3 border-b border-line">
           <div className="flex-1 min-w-0">
             <div className="text-base font-semibold text-ink">{t(tab === 'memory' ? 'memory.managerTitle' : 'atlas.title')}</div>
             <div className="text-xs text-ink-muted mt-0.5">{t(tab === 'memory' ? 'mp.subtitle' : 'atlas.subtitle')}</div>
             {changes.size > 0 && (
-              <div className="text-xs mt-1 flex items-center gap-2" data-atlas-changes>
+              <div className="text-xs mt-1 flex flex-wrap items-center gap-x-2 gap-y-1" data-atlas-changes>
                 <span className="text-accent">
-                  {fmt(t('atlas.changesSummary'), {
-                    n: [...changes.values()].filter((c) => c.kind === 'new').length,
-                    m: [...changes.values()].filter((c) => c.kind === 'updated').length,
-                  })}
+                  {fmt(t('atlas.changesSummary'), { n: changedNew, m: changedUpdated })}
                 </span>
                 <button
-                  className="text-ink-faint hover:text-ink underline decoration-dotted transition-colors"
+                  className="text-ink-faint hover:text-ink underline decoration-dotted transition-colors shrink-0 whitespace-nowrap"
                   onClick={() => { markAllSeen(cards ?? []); setChanges(new Map()); }}
                   data-atlas-mark-all
                 >
@@ -447,6 +454,56 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
             <X size={18} strokeWidth={1.75} />
           </button>
         </div>
+        )}
+        {isMobile && (
+        <div className="px-3 pt-3 pb-2 border-b border-line shrink-0" data-atlas-mobile-header>
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <div data-atlas-title className="text-base font-semibold text-ink leading-snug">{t(tab === 'memory' ? 'memory.managerTitle' : 'atlas.title')}</div>
+              <div className="text-xs text-ink-muted mt-1 leading-relaxed">{t(tab === 'memory' ? 'mp.subtitle' : 'atlas.subtitle')}</div>
+            </div>
+            <button
+              onClick={onClose}
+              className="text-ink-faint hover:text-ink -mr-1 -mt-1 w-11 h-11 rounded-lg hover:bg-wash flex items-center justify-center transition-colors shrink-0"
+              data-atlas-close
+            >
+              <X size={18} strokeWidth={1.75} />
+            </button>
+          </div>
+          {tab === 'sessions' && changes.size > 0 && (
+            <div className="text-xs mt-2 flex flex-wrap items-center gap-x-2 gap-y-1" data-atlas-changes>
+              <span className="text-accent leading-relaxed">{fmt(t('atlas.changesSummary'), { n: changedNew, m: changedUpdated })}</span>
+              <button
+                className="text-ink-faint hover:text-ink underline decoration-dotted transition-colors shrink-0 whitespace-nowrap"
+                onClick={() => { markAllSeen(cards ?? []); setChanges(new Map()); }}
+                data-atlas-mark-all
+              >
+                {t('atlas.markAllSeen')}
+              </button>
+            </div>
+          )}
+          {isDesktop && tab === 'sessions' && (
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                onClick={() => setSourcesOpen(true)}
+                className="flex items-center gap-1.5 h-10 px-3 text-sm text-ink-muted hover:text-ink border border-line rounded-lg hover:bg-wash transition-colors"
+                data-atlas-sources
+              >
+                <Plug size={14} strokeWidth={1.75} /> {t('atlas.sources')}
+              </button>
+              <button
+                onClick={() => void refresh()}
+                disabled={scanning}
+                className="flex items-center gap-1.5 h-10 px-3 text-sm text-ink-muted hover:text-ink border border-line rounded-lg hover:bg-wash transition-colors disabled:opacity-60"
+                data-atlas-refresh
+              >
+                {scanning ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} strokeWidth={1.75} />}
+                {scanning ? t('atlas.scanning') : t('atlas.refresh')}
+              </button>
+            </div>
+          )}
+        </div>
+        )}
         <div className="flex items-center gap-3 px-5 py-2 border-b border-line shrink-0 max-md:flex-wrap max-md:gap-2 max-md:px-3" data-atlas-tabs>
           <div className="flex items-center bg-wash rounded-lg p-0.5 shrink-0">
             {(['sessions', 'memory'] as const).map((k) => (
@@ -480,10 +537,11 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
             <MemoryPage query={canRecall ? query : ''} onOpened={() => { onClose(); onSwitched(); }} />
           </div>
         ) : (
-        <div className="flex-1 flex min-h-0 max-md:flex-col">
+        <div className="flex-1 flex min-h-0">
           {/* left: recent work first (the "where was I" answer), then the
               external world's folders, then the native region */}
-          <div className="w-[260px] max-md:w-full max-md:max-h-[34%] max-md:border-r-0 max-md:border-b border-r border-line overflow-y-auto py-2 shrink-0">
+          {!isMobile && (
+          <div data-atlas-side className="w-[260px] border-r border-line overflow-y-auto py-2 shrink-0">
             <div className="px-4 py-1 text-2xs uppercase tracking-wide text-ink-faint">{t('atlas.recent')}</div>
             {projects.filter((p) => !p.archived).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6).map((p) => (
               <button
@@ -540,9 +598,63 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
               </button>
             </div>
           </div>
+          )}
 
           {/* right: the selected group's sessions, or native canvases */}
           <div className="flex-1 overflow-y-auto p-4 max-md:p-3">
+            {isMobile && (
+              <div className="mb-3 space-y-2" data-atlas-mobile-nav>
+                <div className="flex items-center gap-1.5 overflow-x-auto tdag-noscrollbar pb-0.5">
+                  <span className="shrink-0 text-2xs uppercase tracking-wide text-ink-faint mr-1">{t('atlas.folders')}</span>
+                  <button
+                    onClick={() => setSelected('canvases')}
+                    data-atlas-canvases
+                    className={`shrink-0 inline-flex items-center gap-1.5 h-10 px-3 rounded-full border text-xs transition-colors ${selected === 'canvases' ? 'border-accent/40 bg-accent/5 text-accent font-medium' : 'border-line text-ink-muted bg-card'}`}
+                  >
+                    <Inbox size={13} strokeWidth={1.75} />
+                    <span>{t('atlas.myCanvases')}</span>
+                    <span className="text-2xs text-ink-faint">{projects.length}</span>
+                  </button>
+                  {groups.map((g) => {
+                    const key = g.cwd ?? '';
+                    const isActive = selected !== 'canvases' && activeGroup === g;
+                    const n = g.cards.filter((c) => changes.has(changeKeyOf(c))).length;
+                    return (
+                      <button
+                        key={key}
+                        onClick={() => setSelected(key)}
+                        data-atlas-folder={g.name || 'unfiled'}
+                        title={g.cwd ?? t('atlas.unfiled')}
+                        className={`shrink-0 inline-flex items-center gap-1.5 h-10 px-3 rounded-full border text-xs transition-colors max-w-[220px] ${isActive ? 'border-accent/40 bg-accent/5 text-accent font-medium' : 'border-line text-ink-muted bg-card'}`}
+                      >
+                        {isActive ? <FolderOpen size={13} strokeWidth={1.75} className="shrink-0" /> : <Folder size={13} strokeWidth={1.75} className="shrink-0 text-ink-faint" />}
+                        <span className="truncate">{g.name || t('atlas.unfiled')}</span>
+                        {n > 0 && <span className="text-2xs text-accent shrink-0">+{n}</span>}
+                        <span className="text-2xs text-ink-faint shrink-0">{g.cards.length}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {recentProjects.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto tdag-noscrollbar pb-0.5">
+                    <span className="shrink-0 text-2xs uppercase tracking-wide text-ink-faint mr-1">{t('atlas.recent')}</span>
+                    {recentProjects.map((p) => (
+                      <button
+                        key={p.id}
+                        onClick={() => { onClose(); void switchProject(p.id).then(onSwitched); }}
+                        data-atlas-recent={p.id}
+                        className="shrink-0 inline-flex items-center gap-1.5 h-10 px-3 rounded-full border border-line bg-card text-xs text-ink-muted transition-colors max-w-[220px]"
+                      >
+                        {p.sourceSession?.sessionId
+                          ? <span className="text-2xs font-mono border border-line rounded px-1 shrink-0 text-ink-faint">{p.sourceSession.runner}</span>
+                          : <Inbox size={13} strokeWidth={1.75} className="shrink-0 text-ink-faint" />}
+                        <span className="truncate">{p.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {canRecall && query.trim().length >= 2 && <RecallResults phrase={query} onOpened={() => { onClose(); onSwitched(); }} />}
             {selected === 'canvases' ? (
               <div className="space-y-1.5">
@@ -558,7 +670,7 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
                     </div>
                     <button
                       title={t('switcher.archive')}
-                      className="opacity-0 group-hover:opacity-100 text-ink-faint hover:text-amber-600 p-1.5 rounded transition-all shrink-0"
+                      className="opacity-0 group-hover:opacity-100 text-ink-faint hover:text-amber-600 p-1.5 max-md:w-10 max-md:h-10 flex items-center justify-center rounded transition-all shrink-0"
                       onClick={(e) => { e.stopPropagation(); void setProjectArchived(p.id, true); }}
                       data-atlas-archive
                     >
@@ -673,11 +785,11 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
                   {shownCards.map((card) => (
                     <div
                       key={card.rel}
-                      className={`group border rounded-xl px-4 py-3 hover:bg-wash transition-colors cursor-pointer flex items-center gap-3 ${picked.has(pickKey(card)) ? 'border-accent/60 bg-accent/5' : 'border-line'}`}
+                      className={`group border rounded-xl px-4 py-3 max-md:px-3 max-md:py-2.5 hover:bg-wash transition-colors cursor-pointer flex items-center gap-3 max-md:flex-wrap max-md:items-start ${picked.has(pickKey(card)) ? 'border-accent/60 bg-accent/5' : 'border-line'}`}
                       onClick={() => void importCard(card)}
                       data-atlas-session={card.sessionId}
                     >
-                      <div className="flex-1 min-w-0">
+                      <div className="flex-1 min-w-0 max-md:basis-full" data-atlas-session-info>
                         <div className="text-sm text-ink truncate flex items-center gap-1.5">
                           <span className="truncate">{displayTitle(card)}</span>
                           {threadForks.has(card.sessionId) && (
@@ -700,7 +812,7 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
                             ) : null;
                           })()}
                         </div>
-                        <div className="text-2xs text-ink-faint mt-0.5 flex items-center gap-2">
+                        <div className="text-2xs text-ink-faint mt-0.5 flex items-center gap-2 max-md:flex-wrap">
                           {/* runner identity is functional provenance, not promotion */}
                           <span className="border border-line rounded px-1 py-px font-mono">{card.runner}</span>
                           <span>{dateLabel(card.mtime)}</span>
@@ -712,7 +824,10 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
                         : (
                           // three doors per session, each an explicit choice:
                           // canvas, host app (when one is installed), terminal
-                          <div className={`${picked.has(pickKey(card)) ? '' : 'opacity-0 group-hover:opacity-100'} transition-opacity flex items-center gap-1 shrink-0`}>
+                          <div
+                            data-atlas-session-actions
+                            className={`${picked.has(pickKey(card)) ? '' : 'opacity-0 group-hover:opacity-100'} transition-opacity flex items-center gap-1 shrink-0 max-md:w-full max-md:justify-end max-md:border-t max-md:border-line/60 max-md:pt-2`}
+                          >
                             {!canvasOf(card.sessionId) && !!card.sessionId && (
                               <button
                                 title={t('atlas.pickForMerge')}

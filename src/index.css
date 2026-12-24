@@ -846,6 +846,12 @@ body.tdag-connecting, body.tdag-connecting * {
   }
   .react-flow__minimap { display: none !important; }
 
+  /* Atlas session actions sit on their own row and keep a finger-sized tap. */
+  [data-atlas-session-actions] button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
   /* Phone composers and section headers stay comfortable. */
   [data-focus-panel] button,
   [data-focus-panel] a { -webkit-tap-highlight-color: transparent; }
