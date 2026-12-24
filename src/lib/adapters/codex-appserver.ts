@@ -29,40 +29,70 @@ export interface AppServerThread {
 
 const clip = (s: string): string => (s.length > TOOL_RESULT_LIMIT ? `${s.slice(0, TOOL_RESULT_LIMIT)}\n…[truncated, ${s.length} chars total]` : s);
 
+const hasTurnContent = (turn: CodexTurn | null): boolean =>
+  !!turn && !!(turn.question || turn.response || turn.processText || turn.tools.length);
+
 export function threadToTurns(thread: AppServerThread): CodexTurn[] {
   const turns: CodexTurn[] = [];
   let pendingCompaction = false;
   for (const t of thread.turns ?? []) {
-    const turn: CodexTurn = { question: '', response: '', itemIds: t.id ? [t.id] : [], tools: [] };
-    if (pendingCompaction) {
-      turn.compactionBefore = '[Compaction] The source runner compacted its history here. Everything above reached later turns only as a summary.';
-      pendingCompaction = false;
-    }
+    let current: CodexTurn | null = null;
+    const ensure = (): CodexTurn => {
+      if (!current) {
+        current = { question: '', response: '', itemIds: t.id ? [t.id] : [], tools: [] };
+        if (pendingCompaction) {
+          current.compactionBefore = '[Compaction] The source runner compacted its history here. Everything above reached later turns only as a summary.';
+          pendingCompaction = false;
+        }
+      }
+      return current;
+    };
+    const flush = () => {
+      if (hasTurnContent(current)) turns.push(current!);
+      current = null;
+    };
     for (const it of t.items ?? []) {
       const ty = it.type ?? '';
-      if (it.id) turn.itemIds.push(it.id);
+      const id = typeof it.id === 'string' ? it.id : '';
       if (ty === 'userMessage') {
         const text = (it.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n');
-        if (text.trim() && !turn.question) turn.question = text;
+        if (!text.trim()) continue;
+        // Independent user messages are independent cards; the turn id stays
+        // on each so a fork can still name the native boundary.
+        if (hasTurnContent(current)) flush();
+        const entry = ensure();
+        entry.question = text;
+        entry.itemIds = [...new Set([...(id ? [id] : []), ...(t.id ? [t.id] : [])])];
       } else if (ty === 'agentMessage') {
         const text = typeof it.text === 'string' ? it.text : '';
-        if (text.trim()) turn.response = turn.response ? `${turn.response}\n\n${text}` : text;
+        if (text.trim()) {
+          const entry = ensure();
+          if (it.phase === 'commentary') entry.processText = entry.processText ? `${entry.processText}\n\n${text}` : text;
+          else entry.response = entry.response ? `${entry.response}\n\n${text}` : text;
+        }
       } else if (ty === 'reasoning') {
         // private reasoning never re-enters context; projected out
       } else if (ty === 'contextCompaction') {
         pendingCompaction = true;
       } else if (ty === 'webSearch') {
-        turn.tools.push({ name: 'webSearch', call: String(it.query ?? ''), result: clip(JSON.stringify(it.results ?? []).slice(0, TOOL_RESULT_LIMIT)), truncated: true });
+        const full = JSON.stringify(it.results ?? []);
+        ensure().tools.push({ name: 'webSearch', call: String(it.query ?? ''), result: clip(full), fullCall: String(it.query ?? ''), fullResult: full, truncated: full.length > TOOL_RESULT_LIMIT });
+      } else if (ty === 'commandExecution') {
+        const command = typeof it.command === 'string' ? it.command : '';
+        const cwd = typeof it.cwd === 'string' ? it.cwd : '';
+        const raw = JSON.stringify({ command, ...(cwd ? { cwd } : {}) });
+        const full = typeof it.aggregatedOutput === 'string' ? it.aggregatedOutput : '';
+        ensure().tools.push({ name: 'exec_command', call: raw, result: clip(full), fullCall: raw, fullResult: full, truncated: full.length > TOOL_RESULT_LIMIT, op: 'run' });
       } else if (ty) {
         // unknown tool-ish item: keep it honest and prunable
         const rest = { ...it };
         delete rest.type;
         delete rest.id;
         const body = JSON.stringify(rest);
-        if (body.length > 4) turn.tools.push({ name: ty, call: '', result: clip(body), truncated: body.length > TOOL_RESULT_LIMIT });
+        if (body.length > 4) ensure().tools.push({ name: ty, call: '', result: clip(body), fullResult: body, truncated: body.length > TOOL_RESULT_LIMIT });
       }
     }
-    if (turn.question || turn.response || turn.tools.length) turns.push(turn);
+    flush();
   }
   return turns;
 }

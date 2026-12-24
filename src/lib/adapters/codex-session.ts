@@ -63,6 +63,11 @@ interface RolloutLine {
     output?: unknown;
     // token_count events
     info?: { total_token_usage?: { reasoning_output_tokens?: number }; last_token_usage?: { reasoning_output_tokens?: number } } | null;
+    // response_item/message
+    phase?: string | null;
+    internal_chat_message_metadata_passthrough?: {
+      turn_id?: string; create_time?: number; content_item_kinds?: string[];
+    };
   };
 }
 
@@ -76,6 +81,8 @@ export interface CodexTurn {
   /** child threads adopted onto this turn (Codex names the parent in the child's header, never the child in the parent) */
   subagents?: SubagentRun[];
   reasoningTokens?: number;
+  /** assistant commentary belonging to this turn, separated from the final answer */
+  processText?: string;
 }
 
 const clip = clipText;
@@ -91,7 +98,12 @@ const partText = (content: Array<{ type?: string; text?: string }> | undefined):
 // prompt's first block, erring the other way floods the canvas.
 const INJECTED = /^\s*<\/?[a-zA-Z_][\w-]*[^>]*>/;
 const isInjectedUserText = (text: string): boolean =>
-  INJECTED.test(text) || text.trimStart().startsWith('# AGENTS.md instructions for ');
+  INJECTED.test(text)
+  || text.trimStart().startsWith('# AGENTS.md instructions for ')
+  // Codex's compaction summary is carried as a user message; it is context
+  // machinery, never a question the person asked.
+  || text.trimStart().startsWith('Another language model started to solve this problem')
+  || text.trimStart().startsWith('You are performing a CONTEXT CHECKPOINT COMPACTION');
 const userPartText = (content: Array<{ type?: string; text?: string }> | undefined): string =>
   (content ?? []).filter((p) => p.text && (p.type === 'input_text' || p.type === 'text') && !isInjectedUserText(p.text))
     .map((p) => p.text).join('\n');
@@ -110,8 +122,11 @@ const outputText = (output: unknown): string => {
  *  the string-based entry points below are thin wrappers. */
 export class CodexSessionCollector {
   private turns: CodexTurn[] = [];
-  private pendingCalls = new Map<string, { name: string; call: string; paths: string[]; op: RunnerTool['op'] }>();
+  private pendingCalls = new Map<string, { name: string; call: string; fullCall: string; paths: string[]; op: RunnerTool['op']; turn: CodexTurn }>();
   private current: CodexTurn | null = null;
+  /** The turn ids of the run currently being read, kept for cards that open
+      on a user message or a tool-only segment. */
+  private activeTurnIds: string[] = [];
   private pendingCompaction: string | undefined;
   private sessionId: string | null = null;
   private cwd = '';
@@ -135,19 +150,23 @@ export class CodexSessionCollector {
 
   private flush(): void {
     const c = this.current;
-    if (c && (c.question || c.response || c.tools.length)) this.turns.push(c);
+    if (c && (c.question || c.response || c.processText || c.tools.length)) this.turns.push(c);
     this.current = null;
   }
 
   private ensure(): CodexTurn {
     if (!this.current) {
-      this.current = { question: '', response: '', itemIds: [], tools: [] };
+      this.current = { question: '', response: '', itemIds: [...new Set(this.activeTurnIds)], tools: [] };
       if (this.pendingCompaction) {
         this.current.compactionBefore = this.pendingCompaction;
         this.pendingCompaction = undefined;
       }
     }
     return this.current;
+  }
+
+  private appendText(turn: CodexTurn, field: 'response' | 'processText', text: string): void {
+    turn[field] = turn[field] ? `${turn[field]}\n\n${text}` : text;
   }
 
   private feed(line: RolloutLine): void {
@@ -170,8 +189,7 @@ export class CodexSessionCollector {
     }
     if (line.type === 'turn_context' || (line.type === 'event_msg' && p.type === 'task_started')) {
       this.flush();
-      const t = this.ensure();
-      if (p.turn_id) t.itemIds.push(p.turn_id);
+      this.activeTurnIds = p.turn_id ? [p.turn_id] : [];
       return;
     }
     if (line.type === 'event_msg' && p.type === 'token_count') {
@@ -187,19 +205,37 @@ export class CodexSessionCollector {
     }
     if (line.type !== 'response_item') return;
     if (p.type === 'message') {
+      const meta = p.internal_chat_message_metadata_passthrough;
+      const turnId = typeof meta?.turn_id === 'string' && meta.turn_id ? meta.turn_id : null;
+      if (turnId) this.activeTurnIds = [turnId];
       if (p.role === 'user') {
-        const text = userPartText(p.content); // injected <tag> / AGENTS.md blocks dropped
+        // A real user message always carries `user.text` when the runner
+        // records content kinds; environment blocks and compaction summaries
+        // do not, and are never questions.
+        const kinds = meta?.content_item_kinds;
+        const realUser = !Array.isArray(kinds) || kinds.includes('user.text');
+        const text = realUser ? userPartText(p.content) : '';
         if (text.trim()) {
+          // One Codex "turn" can hold several independent user messages. A
+          // new user message opens its own card; the turn id only merges the
+          // replies and tools that follow it.
+          if (this.current && (this.current.question || this.current.response || this.current.processText || this.current.tools.length)) this.flush();
           if (!this.firstQuestion) this.firstQuestion = text.trim();
-          const t = this.ensure();
-          if (!t.at && line.timestamp) t.at = line.timestamp;
-          t.question = t.question ? `${t.question}\n\n${text}` : text;
+          const ids = p.id ? [p.id, ...this.activeTurnIds] : [...this.activeTurnIds];
+          this.current = {
+            question: text, response: '', itemIds: [...new Set(ids)], tools: [],
+            ...(line.timestamp ? { at: line.timestamp } : {}),
+          };
+          if (this.pendingCompaction) {
+            this.current.compactionBefore = this.pendingCompaction;
+            this.pendingCompaction = undefined;
+          }
         }
       } else if (p.role === 'assistant') {
         const text = partText(p.content);
         if (text.trim()) {
           const t = this.ensure();
-          t.response = t.response ? `${t.response}\n\n${text}` : text;
+          this.appendText(t, p.phase === 'commentary' ? 'processText' : 'response', text);
         }
       }
       // role=developer: runner boilerplate, dropped
@@ -210,14 +246,16 @@ export class CodexSessionCollector {
       // apply_patch names its files in the header; view_image names one in
       // its JSON arguments — both structured, neither guessed from a shell line
       const viewed = op === 'read' ? (() => { try { const a = JSON.parse(raw) as { path?: string }; return typeof a.path === 'string' && a.path ? [a.path] : []; } catch { return []; } })() : [];
-      this.pendingCalls.set(p.call_id, { name: p.name, call: call.text, paths: op === 'edit' ? patchPaths(raw) : viewed, op });
+      const turn = this.current ?? this.ensure();
+      this.pendingCalls.set(p.call_id, { name: p.name, call: call.text, fullCall: raw, paths: op === 'edit' ? patchPaths(raw) : viewed, op, turn });
     } else if ((p.type === 'function_call_output' || p.type === 'custom_tool_call_output') && p.call_id) {
       const reg = this.pendingCalls.get(p.call_id);
       if (reg) {
-        const t = this.ensure();
-        const res = clip(outputText(p.output), TOOL_RESULT_LIMIT);
-        t.tools.push({
+        const fullResult = outputText(p.output);
+        const res = clip(fullResult, TOOL_RESULT_LIMIT);
+        reg.turn.tools.push({
           name: reg.name, call: reg.call, result: res.text, truncated: res.truncated,
+          fullCall: reg.fullCall, fullResult,
           ...(reg.paths.length ? { paths: reg.paths } : {}), op: reg.op, nativeCallId: p.call_id,
         });
         this.pendingCalls.delete(p.call_id);
@@ -242,6 +280,7 @@ export class CodexSessionCollector {
       if (!turn.question.trim() && prev) {
         if (turn.compactionBefore) carriedCompaction = carriedCompaction ?? turn.compactionBefore;
         if (turn.response) prev.response = prev.response ? `${prev.response}\n\n${turn.response}` : turn.response;
+        if (turn.processText) prev.processText = prev.processText ? `${prev.processText}\n\n${turn.processText}` : turn.processText;
         prev.tools.push(...turn.tools);
         prev.itemIds.push(...turn.itemIds);
         if (turn.reasoningTokens) prev.reasoningTokens = (prev.reasoningTokens ?? 0) + turn.reasoningTokens;

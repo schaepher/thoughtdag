@@ -346,6 +346,20 @@ function subscribe() {
   window.desktopAgents.onEvent(({ runId, event }) => { handlers.get(runId)?.(event); });
 }
 
+/** The complete call payload, for the detail dialog and its copy button. */
+function fullToolQuery(args: unknown): string {
+  if (typeof args === 'string') return args;
+  if (args === undefined || args === null) return '';
+  try { return JSON.stringify(args); } catch { return String(args); }
+}
+
+/** The complete result text, never clipped: the summary is for the row. */
+function fullToolResult(result: unknown): string {
+  if (typeof result === 'string') return result;
+  if (result === undefined || result === null) return '';
+  try { return JSON.stringify(result); } catch { return String(result); }
+}
+
 /** One line naming what a tool call does, for the node's progress row. */
 function toolQuery(name: string, args: unknown): string {
   const a = args && typeof args === 'object' ? (args as Record<string, unknown>) : null;
@@ -437,6 +451,7 @@ export async function agentCallStream(
   subscribe();
 
   let full = '';
+  let processText = '';
   let reasoning = '';
   let finalText = '';
   const done = new Promise<{ how: string; error?: string }>((resolve) => {
@@ -469,7 +484,10 @@ export async function agentCallStream(
           }
           case 'message_update': {
             const ev = event.assistantMessageEvent as { type?: string; delta?: string } | undefined;
-            if (ev?.type === 'text_delta' && ev.delta) { full += ev.delta; onChunk(ev.delta, full); }
+            if (ev?.type === 'text_delta' && ev.delta) {
+              if (event.phase === 'commentary') callbacks?.onAgentProcess?.(ev.delta, (processText += ev.delta));
+              else { full += ev.delta; onChunk(ev.delta, full); }
+            }
             else if (ev?.type === 'thinking_delta' && ev.delta) { reasoning += ev.delta; callbacks?.onReasoning?.(ev.delta, reasoning); }
             break;
           }
@@ -477,13 +495,13 @@ export async function agentCallStream(
             const name = String(event.toolName ?? 'tool');
             // the trace, not the one-line placeholder: the node shows every call
             const query = toolQuery(name, event.args);
-            callbacks?.onAgentTool?.({ id: String(event.toolCallId ?? ''), name, query, phase: 'start' });
+            callbacks?.onAgentTool?.({ id: String(event.toolCallId ?? ''), name, query, phase: 'start', fullQuery: fullToolQuery(event.args) });
             break;
           }
           case 'tool_execution_end': {
             const isError = !!event.isError;
             const error = isError ? extractToolError(event.result) : undefined;
-            callbacks?.onAgentTool?.({ id: String(event.toolCallId ?? ''), name: String(event.toolName ?? 'tool'), query: '', phase: 'end', isError, ...(error ? { error } : {}) });
+            callbacks?.onAgentTool?.({ id: String(event.toolCallId ?? ''), name: String(event.toolName ?? 'tool'), query: '', phase: 'end', isError, fullResult: fullToolResult(event.result), ...(error ? { error } : {}) });
             break;
           }
           case 'extension_ui_cancelled': {
@@ -491,7 +509,7 @@ export async function agentCallStream(
             // dialog's default; the trace says so, the terminal is where to answer
             const id = `dialog-${Date.now()}`;
             const title = String(event.title ?? event.method ?? 'dialog');
-            callbacks?.onAgentTool?.({ id, name: 'dialog', query: title, phase: 'start' });
+            callbacks?.onAgentTool?.({ id, name: 'dialog', query: title, phase: 'start', fullQuery: title });
             callbacks?.onAgentTool?.({ id, name: 'dialog', query: '', phase: 'end', isError: true });
             break;
           }
@@ -595,6 +613,8 @@ export async function adoptAgentTurn(nodeId: string, session: { runtime: AgentRu
             // the question — so the node reads as edited (the question as
             // asked) and the live sweep never rewrites it from the file
             source: turn.data.source ?? { question: turn.data.question, response: turn.data.response },
+            ...(turn.data.processText ? { processText: turn.data.processText } : {}),
+            ...(turn.data.processTraces?.length ? { processTraces: turn.data.processTraces } : {}),
             agentTrace: undefined,
           } }
         : n),

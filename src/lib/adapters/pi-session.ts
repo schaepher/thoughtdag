@@ -126,7 +126,7 @@ function subagentRuns(args: unknown, content: PiBlock[] | string | undefined, de
 /** Streaming turn collector — one line in at a time. */
 export class PiSessionCollector {
   private turns: PiTurn[] = [];
-  private pending = new Map<string, { name: string; call: string; truncated: boolean; op: RunnerTool['op']; paths: string[]; locator?: RunnerTool['locator']; args?: unknown }>();
+  private pending = new Map<string, { name: string; call: string; fullCall: string; truncated: boolean; op: RunnerTool['op']; paths: string[]; locator?: RunnerTool['locator']; args?: unknown }>();
   private current: PiTurn | null = null;
   private sessionId: string | null = null;
   private cwd: string | null = null;
@@ -188,8 +188,9 @@ export class PiSessionCollector {
       if (Array.isArray(m.content)) {
         for (const b of m.content) {
           if (b?.type !== 'toolCall' || typeof b.id !== 'string' || typeof b.name !== 'string') continue;
+          const fullCall = JSON.stringify(b.arguments ?? {});
           const r = renderCall(b.name, b.arguments);
-          this.pending.set(b.id, { name: b.name, call: r.text, truncated: r.truncated, op: toolOpOf(b.name), paths: r.paths, ...(r.locator ? { locator: r.locator } : {}), ...(b.name === 'subagent' ? { args: b.arguments } : {}) });
+          this.pending.set(b.id, { name: b.name, call: r.text, fullCall, truncated: r.truncated, op: toolOpOf(b.name), paths: r.paths, ...(r.locator ? { locator: r.locator } : {}), ...(b.name === 'subagent' ? { args: b.arguments } : {}) });
         }
       }
       return;
@@ -201,9 +202,11 @@ export class PiSessionCollector {
       if (!reg) return;
       const cur = this.current ?? (this.current = { question: '', response: '', itemIds: [], tools: [] });
       if (typeof e.id === 'string') cur.itemIds.push(e.id);
-      const res = clipText(textOf(m.content), TOOL_RESULT_LIMIT);
+      const fullResult = textOf(m.content);
+      const res = clipText(fullResult, TOOL_RESULT_LIMIT);
       cur.tools.push({
         name: reg.name, call: reg.call, result: res.text, truncated: reg.truncated || res.truncated,
+        fullCall: reg.fullCall, fullResult,
         op: reg.op, nativeCallId: id,
         ...(reg.paths.length ? { paths: reg.paths } : {}), ...(reg.locator ? { locator: reg.locator } : {}),
       });

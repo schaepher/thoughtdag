@@ -187,7 +187,7 @@ export async function runNodeGeneration(
   set((state) => ({
     nodes: state.nodes.map((n) =>
       n.id === nodeId
-        ? { ...n, data: { ...n.data, generationFailed: undefined, generationError: undefined, reasoning: undefined, restreaming: n.data.response ? true : undefined } }
+        ? { ...n, data: { ...n.data, generationFailed: undefined, generationError: undefined, reasoning: undefined, processText: undefined, processTraces: undefined, agentTrace: undefined, restreaming: n.data.response ? true : undefined } }
         : n
     ),
   }));
@@ -264,7 +264,7 @@ export async function runNodeGeneration(
         const reasoningTokens = kept.some(({ rt }) => rt) ? [...kept.map(({ rt }) => rt), undefined] : undefined;
         const generatedAts = [...kept.map(({ at }) => at), now];
         const editedAts = [...kept.map(({ ed }) => ed), undefined];
-        return { ...n, data: { ...n.data, response, responses, questions, generatedBy, gatewaySearches, generatedEfforts, reasonings, reasoningTokens, generatedAts, editedAts, reasoning: undefined, restreaming: undefined, pendingApprovals: undefined, agentTrace: undefined, responseIndex: responses.length - 1, isLoading: false, tokenCount, generationFailed: failed || undefined, generationError: failed ? (errorDetail || undefined) : undefined, references, highlights: pruneHighlights(n.data.highlights, response), lastContextHash: contextHash, lastContextParts: contextParts, lastGeneratedAt: now } };
+        return { ...n, data: { ...n.data, response, responses, questions, generatedBy, gatewaySearches, generatedEfforts, reasonings, reasoningTokens, generatedAts, editedAts, reasoning: undefined, restreaming: undefined, pendingApprovals: undefined, processText: n.data.processText, processTraces: n.data.processTraces ?? (n.data.agentTrace?.length ? n.data.agentTrace : undefined), agentTrace: undefined, responseIndex: responses.length - 1, isLoading: false, tokenCount, generationFailed: failed || undefined, generationError: failed ? (errorDetail || undefined) : undefined, references, highlights: pruneHighlights(n.data.highlights, response), lastContextHash: contextHash, lastContextParts: contextParts, lastGeneratedAt: now } };
       }),
     }));
   };
@@ -360,7 +360,7 @@ export async function runNodeGeneration(
     // thinking most of all). Committing every frame re-renders the whole
     // canvas and locks the tab; buffer the latest text and commit at most
     // every ~100ms (leading + trailing), with a final flush after the await.
-    let streamLatest: { response?: string; reasoning?: string } | null = null;
+    let streamLatest: { response?: string; reasoning?: string; processText?: string } | null = null;
     let streamTimer: number | null = null;
     const commitStream = () => {
       if (!streamLatest || !isCurrent()) { streamLatest = null; return; }
@@ -371,12 +371,13 @@ export async function runNodeGeneration(
           n.id === nodeId
             ? { ...n, data: { ...n.data,
                 ...(patch.response !== undefined ? { response: patch.response, restreaming: undefined } : {}),
-                ...(patch.reasoning !== undefined ? { reasoning: patch.reasoning } : {}) } }
+                ...(patch.reasoning !== undefined ? { reasoning: patch.reasoning } : {}),
+                ...(patch.processText !== undefined ? { processText: patch.processText } : {}) } }
             : n
         ),
       }));
     };
-    const pushStream = (patch: { response?: string; reasoning?: string }) => {
+    const pushStream = (patch: { response?: string; reasoning?: string; processText?: string }) => {
       streamLatest = { ...(streamLatest ?? {}), ...patch };
       if (streamTimer == null) {
         commitStream();
@@ -467,8 +468,11 @@ export async function runNodeGeneration(
           nodes: state.nodes.map((n) => {
             if (n.id !== nodeId) return n;
             const trace = [...(n.data.agentTrace ?? [])];
-            if (call.phase === 'start') trace.push({ id: call.id || `${trace.length}`, name: call.name, query: call.query, status: 'running', startedAt: now });
-            else { const i = trace.findIndex((e) => e.id === call.id && e.status === 'running'); if (i >= 0) trace[i] = { ...trace[i], status: call.isError ? 'error' : 'ok', ...(call.error ? { error: call.error } : {}), endedAt: now }; }
+            if (call.phase === 'start') trace.push({ id: call.id || `${trace.length}`, name: call.name, query: call.query, status: 'running', startedAt: now, ...(call.fullQuery !== undefined ? { fullQuery: call.fullQuery } : {}) });
+            else {
+              const i = trace.findIndex((e) => e.id === call.id && e.status === 'running');
+              if (i >= 0) trace[i] = { ...trace[i], status: call.isError ? 'error' : 'ok', ...(call.error ? { error: call.error } : {}), ...(call.fullResult !== undefined ? { fullResult: call.fullResult } : {}), endedAt: now };
+            }
             return { ...n, data: { ...n.data, agentTrace: trace } };
           }),
         }));
@@ -529,6 +533,10 @@ export async function runNodeGeneration(
       onImageFallback: (model) => { actualModel = model; },
       onReasoning: (_chunk, fullSoFar) => {
         pushStream({ reasoning: fullSoFar });
+      },
+      onAgentProcess: (_chunk, fullSoFar) => {
+        if (!isCurrent()) return;
+        pushStream({ processText: fullSoFar });
       },
     }, toolPrefsNow(), pinnedModel, harnessRoute ?? (agentRoute ? { ...agentRoute, nodeId } : undefined), thinking);
     flushStream();

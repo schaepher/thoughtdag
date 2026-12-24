@@ -163,5 +163,26 @@ const resumed = feed(new CodexSessionCollector(), [
 const [rs] = qaNodes(resumed.toConversation().build());
 check('Codex: a resumed rollout counts its own calls, not the total it opened on', rs.data.reasoningTokens?.[0] === 100, JSON.stringify(rs.data.reasoningTokens));
 
+// ── Codex: commentary is process, the final answer is the response ──
+const longResult = 'output line\n'.repeat(700) + 'tail';
+const commentary = feed(new CodexSessionCollector(), [
+  { type: 'session_meta', payload: { id: 'cx-commentary', cwd: '/w', timestamp: '2026-10-27T12:00:00Z' } },
+  { type: 'turn_context', payload: { turn_id: 'turn-1' } },
+  { type: 'response_item', payload: { type: 'message', id: 'u1', role: 'user', content: [{ type: 'input_text', text: 'First question' }], internal_chat_message_metadata_passthrough: { turn_id: 'turn-1', content_item_kinds: ['user.text'] } } },
+  { type: 'response_item', payload: { type: 'message', id: 'a1', role: 'assistant', phase: 'commentary', content: [{ type: 'output_text', text: 'Working on it.' }] } },
+  { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: 'c1', arguments: '{"cmd":"npm test"}' } },
+  { type: 'response_item', payload: { type: 'function_call_output', call_id: 'c1', output: longResult } },
+  { type: 'response_item', payload: { type: 'message', id: 'a2', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'Final answer' }] } },
+  { type: 'response_item', payload: { type: 'message', id: 'u2', role: 'user', content: [{ type: 'input_text', text: 'Second question' }], internal_chat_message_metadata_passthrough: { turn_id: 'turn-1', content_item_kinds: ['user.text'] } } },
+  { type: 'response_item', payload: { type: 'message', id: 'a3', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'Second answer' }] } },
+]);
+const commentaryBuilt = qaNodes(commentary.toConversation().build());
+check('Codex: two user messages in one turn become two cards', commentaryBuilt.length === 2 && commentaryBuilt[0].data.question === 'First question' && commentaryBuilt[1].data.question === 'Second question', JSON.stringify(commentaryBuilt.map((n) => n.data.question)));
+check('Codex: commentary is process, not the answer', commentaryBuilt[0].data.processText === 'Working on it.' && commentaryBuilt[0].data.response === 'Final answer', JSON.stringify({ process: commentaryBuilt[0].data.processText, answer: commentaryBuilt[0].data.response }));
+const trace = commentaryBuilt[0].data.processTraces?.[0];
+check('Codex: the process trace keeps the complete call and the complete result', !!trace && trace.fullQuery === '{"cmd":"npm test"}' && trace.fullResult === longResult && trace.query === 'npm test', JSON.stringify({ fullQuery: trace?.fullQuery, query: trace?.query, resultLength: trace?.fullResult?.length }));
+check('Codex: the attachment still clips its copy', toolStepIds(commentaryBuilt[0].data).length === 1 && commentaryBuilt[0].data.attachments[0].content.length < longResult.length);
+check('Codex: process and answer stay separate in context', !textOf(buildContext(commentaryBuilt[0].id, commentaryBuilt, [])).includes('Working on it.') && textOf(buildContext(commentaryBuilt[0].id, commentaryBuilt, [])).includes('Final answer'));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

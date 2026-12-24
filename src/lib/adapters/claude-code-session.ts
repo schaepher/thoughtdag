@@ -121,7 +121,7 @@ const clip = clipText;
 export class ClaudeSessionCollector {
   private turns: Turn[] = [];
   // tool_use id → registration, so results pair up even across lines
-  private pendingTools = new Map<string, { name: string; call: string; paths: string[]; op: RunnerTool['op']; url?: string; locator?: RunnerTool['locator']; spawn?: { agent: string; task: string; prompt: string } }>();
+  private pendingTools = new Map<string, { name: string; call: string; fullCall: string; paths: string[]; op: RunnerTool['op']; url?: string; locator?: RunnerTool['locator']; spawn?: { agent: string; task: string; prompt: string } }>();
   private current: Turn | null = null;
   private pendingCompaction: string | undefined;
   private sessionId: string | null = null;
@@ -185,9 +185,11 @@ export class ClaudeSessionCollector {
           if (p.type === 'tool_result' && p.tool_use_id) {
             const reg = this.pendingTools.get(p.tool_use_id);
             if (reg && this.current) {
-              const res = clip(resultText(p.content), TOOL_RESULT_LIMIT);
+              const fullResult = resultText(p.content);
+              const res = clip(fullResult, TOOL_RESULT_LIMIT);
               this.current.tools.push({
                 name: reg.name, call: reg.call, result: res.text, truncated: res.truncated,
+                fullCall: reg.fullCall, fullResult,
                 ...(reg.paths.length ? { paths: reg.paths } : {}), op: reg.op, nativeCallId: p.tool_use_id,
                 ...(reg.url ? { url: reg.url } : {}), ...(reg.locator ? { locator: reg.locator } : {}),
               });
@@ -205,7 +207,7 @@ export class ClaudeSessionCollector {
       if (/^\s*<task-notification>/.test(text)) {
         if (this.current) {
           const res = clip(text, NOTIFICATION_LIMIT);
-          this.current.tools.push({ name: 'Agent', call: '(task notification)', result: res.text, truncated: res.truncated, op: 'agent' });
+          this.current.tools.push({ name: 'Agent', call: '(task notification)', result: res.text, truncated: res.truncated, fullCall: '(task notification)', fullResult: text, op: 'agent' });
         }
         return;
       }
@@ -246,12 +248,13 @@ export class ClaudeSessionCollector {
           }
           if (p.type === 'tool_use' && p.id && p.name) {
             const op = toolOpOf(p.name);
+            const fullCall = JSON.stringify(p.input ?? {});
             const call = clip(renderCall(p.name, p.input), op === 'write' || op === 'edit' ? ARTIFACT_CALL_LIMIT : TOOL_CALL_LIMIT);
             // an Agent (once Task) call launches a subagent: its type is the agent, its description the task,
             // its prompt the text the child's own transcript opens with
             const inp = (p.input && typeof p.input === 'object' ? p.input : {}) as { subagent_type?: string; description?: string; prompt?: string };
             const spawn = op === 'agent' ? { agent: String(inp.subagent_type ?? 'agent'), task: String(inp.description ?? inp.prompt?.split('\n')[0] ?? ''), prompt: String(inp.prompt ?? '') } : undefined;
-            this.pendingTools.set(p.id, { name: p.name, call: call.text, paths: toolPaths(p.input), op, ...toolScope(p.input), ...(spawn ? { spawn } : {}) });
+            this.pendingTools.set(p.id, { name: p.name, call: call.text, fullCall, paths: toolPaths(p.input), op, ...toolScope(p.input), ...(spawn ? { spawn } : {}) });
           }
         }
       }

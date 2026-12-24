@@ -178,7 +178,7 @@ interface DshTurn {
  *  run tens of thousands of events; no path may hold it whole). */
 export class DshSessionCollector {
   private turns: DshTurn[] = [];
-  private pendingTools = new Map<string, { name: string; call: string; truncated: boolean; op: RunnerTool['op']; paths: string[]; url?: string; locator?: RunnerTool['locator'] }>();
+  private pendingTools = new Map<string, { name: string; call: string; fullCall: string; truncated: boolean; op: RunnerTool['op']; paths: string[]; url?: string; locator?: RunnerTool['locator'] }>();
   private current: DshTurn | null = null;
   private sessionId: string | null = null;
   private cwd: string | null = null;
@@ -253,7 +253,7 @@ export class DshSessionCollector {
       const args = parseArgs(tc.data.arguments);
       const call = renderRootCall(tc.data.name, tc.data.arguments ?? '', args);
       const scope = op === 'run' ? {} : toolScope(args);
-      this.pendingTools.set(tc.data.callId, { name: tc.data.name, call: call.text, truncated: call.truncated, op, paths: op === 'run' ? [] : toolPaths(args), ...scope });
+      this.pendingTools.set(tc.data.callId, { name: tc.data.name, call: call.text, fullCall: tc.data.arguments ?? call.text, truncated: call.truncated, op, paths: op === 'run' ? [] : toolPaths(args), ...scope });
       return;
     }
     if (line.type === 'tool/result') {
@@ -262,7 +262,8 @@ export class DshSessionCollector {
       if (!callId) return;
       const reg = this.pendingTools.get(callId);
       if (!reg) return;
-      const res = clipText(partsText(tr.data?.message?.content), TOOL_RESULT_LIMIT);
+      const fullResult = partsText(tr.data?.message?.content);
+      const res = clipText(fullResult, TOOL_RESULT_LIMIT);
       const t = this.ensure();
       // a call the harness answered with an error changed nothing: it stays
       // in the trace (the error text is what the model saw) but names no
@@ -270,6 +271,8 @@ export class DshSessionCollector {
       const failed = resultFailed(tr.data);
       t.tools.push({
         name: reg.name, call: reg.call, result: res.text, truncated: reg.truncated || res.truncated,
+        fullCall: reg.fullCall, fullResult,
+        ...(failed ? { status: 'error' } : {}),
         op: failed ? 'other' : reg.op, nativeCallId: callId,
         ...(failed ? {} : { ...(reg.paths.length ? { paths: reg.paths } : {}), ...(reg.url ? { url: reg.url } : {}), ...(reg.locator ? { locator: reg.locator } : {}) }),
       });

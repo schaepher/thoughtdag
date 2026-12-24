@@ -1,4 +1,4 @@
-import type { ThoughtNode, ThoughtEdge, Attachment, ToolOp } from '../../types';
+import type { ThoughtNode, ThoughtEdge, Attachment, ToolOp, AgentTraceEntry } from '../../types';
 import { makeNode } from '../import-chat';
 import { autoLayout } from '../layout';
 import { generateId } from '../../utils';
@@ -23,6 +23,13 @@ export interface RunnerTool {
   url?: string;
   /** where inside the file the call looked, as the runner wrote it */
   locator?: { pages?: string; lines?: [number, number] };
+  /** The call before display clipping — the original JSON for JSON-shaped tools. */
+  fullCall?: string;
+  /** The result before display clipping. */
+  fullResult?: string;
+  /** The summarized failure, when the runner reported one. */
+  error?: string;
+  status?: 'ok' | 'error';
 }
 
 /** One run a turn delegated to a subagent: who ran, what it was asked, what came back — and its
@@ -65,6 +72,8 @@ export interface RunnerTurn {
   /** the thinking the turn spent, counted (estimated from its text, or the
       runner's own count where the text is encrypted); the text is not kept */
   reasoningTokens?: number;
+  /** assistant commentary, when the runner separates it from the final answer */
+  processText?: string;
 }
 
 // Tool names → what they DID. Deterministic, runner-neutral: the same
@@ -120,6 +129,42 @@ export function seedPlaque(node: ThoughtNode): void {
   if (line) node.data.summaries = [line];
 }
 
+/** A stable one-line label from a call's original arguments, for a trace row. */
+export function summarizeToolCall(call: string): string {
+  const raw = call ?? '';
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const a = parsed as Record<string, unknown>;
+      for (const key of ['command', 'cmd', 'path', 'file_path', 'pattern', 'url', 'query', 'description']) {
+        const v = a[key];
+        if (typeof v === 'string' && v) return v.replace(/\s+/g, ' ').slice(0, 120);
+      }
+    }
+  } catch { /* not JSON — the rendered call itself is the label */ }
+  return raw.replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+/** The process card's tool steps: a summary for the row and the full call and
+ *  result for the dialog. Imported steps keep their native call ids, so a
+ *  re-import updates the same entry instead of stacking duplicates. */
+export function processTracesFromTools(tools: RunnerTool[], at?: string): AgentTraceEntry[] {
+  return tools.map((tool, i): AgentTraceEntry => {
+    const fullQuery = tool.fullCall ?? tool.call;
+    const fullResult = tool.fullResult ?? tool.result;
+    return {
+      id: tool.nativeCallId ?? `tool-${at ?? 'turn'}-${i}`,
+      name: tool.name,
+      query: summarizeToolCall(fullQuery),
+      fullQuery,
+      ...(fullResult !== undefined ? { fullResult } : {}),
+      status: tool.status ?? (tool.error ? 'error' : 'ok'),
+      ...(tool.error ? { error: tool.error } : {}),
+      startedAt: at ?? '',
+    };
+  });
+}
+
 export function toolAttachments(turn: Pick<RunnerTurn, 'tools'>): Attachment[] {
   return turn.tools.map((tool): Attachment => ({
     id: generateId(),
@@ -136,10 +181,13 @@ export function toolAttachments(turn: Pick<RunnerTurn, 'tools'>): Attachment[] {
  *  downstream context until the person turns them on (an agent's tool
  *  traffic runs many times its answer; the files it touched still travel
  *  as one pointer line), and the thinking it spent, as a count. */
-export function seatTurnWork(node: ThoughtNode, turn: Pick<RunnerTurn, 'tools' | 'reasoningTokens'>): void {
+export function seatTurnWork(node: ThoughtNode, turn: Pick<RunnerTurn, 'tools' | 'reasoningTokens'> & Partial<Pick<RunnerTurn, 'processText' | 'at'>>): void {
   node.data.attachments = toolAttachments(turn);
   node.data.excludedAttachmentIds = node.data.attachments.map((a) => a.id);
   if (turn.reasoningTokens) node.data.reasoningTokens = [turn.reasoningTokens];
+  if (turn.processText) node.data.processText = turn.processText;
+  const traces = processTracesFromTools(turn.tools, turn.at);
+  if (traces.length) node.data.processTraces = traces;
 }
 
 /** The harvest half, runner-agnostic: a SHORT experiment session becomes a

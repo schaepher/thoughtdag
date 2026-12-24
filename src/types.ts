@@ -193,7 +193,13 @@ export interface RecallMeta {
 export interface AgentTraceEntry {
   id: string;
   name: string;
+  /** One-line summary, safe to show in a row. */
   query: string;
+  /** The complete call (original JSON when the runtime wrote JSON), kept apart
+      from the summary so the detail dialog never shows a clipped call. */
+  fullQuery?: string;
+  /** The complete tool result; `error` is only its short failure summary. */
+  fullResult?: string;
   status: 'running' | 'ok' | 'error';
   error?: string;
   startedAt: string;
@@ -269,6 +275,12 @@ export interface ThoughtData extends Record<string, unknown> {
   };
   /** Transient: the tool calls of the agent turn running now, in order. */
   agentTrace?: AgentTraceEntry[];
+  /** The current version's process narration (assistant commentary), kept
+      out of the formal answer and shown in the Process card. */
+  processText?: string;
+  /** The current version's tool steps, full call and result kept for the
+      detail dialog and surviving the turn. */
+  processTraces?: AgentTraceEntry[];
   /** A note cited from the why layer: which agent's turn or memory entry
       it quotes. Provenance for the reader; the note's text is the quote. */
   recallSource?: { kind: 'turn' | 'memory'; runner: string; session: string; turn: number; title: string; file: string; at?: string; open: string; cwd: string };

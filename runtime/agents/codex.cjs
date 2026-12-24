@@ -188,23 +188,33 @@ function createCodexRuntime({ log } = {}) {
     if (msg.id !== undefined && msg.method) { serverRequest(msg, run); return; }
     if (!run) return;
     switch (msg.method) {
-      case 'item/agentMessage/delta':
-        run.text += String(params.delta ?? '');
-        run.emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: String(params.delta ?? '') } });
+      case 'item/agentMessage/delta': {
+        // phase comes from item/started: commentary is the process narration,
+        // not the final answer. Unknown/legacy phases stay answers.
+        const phase = run.phases.get(params.itemId) ?? null;
+        const delta = String(params.delta ?? '');
+        if (phase !== 'commentary') run.text += delta;
+        run.emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta }, phase });
         break;
+      }
       case 'item/reasoning/textDelta':
       case 'item/reasoning/summaryTextDelta':
         run.emit({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', delta: String(params.delta ?? '') } });
         break;
       case 'item/started': {
         const it = params.item ?? {};
+        if (it.type === 'agentMessage' && it.id) run.phases.set(it.id, it.phase ?? null);
         const t = toolOf(it);
         if (t) run.emit({ type: 'tool_execution_start', toolCallId: it.id, toolName: t.name, args: t.args });
         break;
       }
       case 'item/completed': {
         const it = params.item ?? {};
-        if (it.type === 'agentMessage' && typeof it.text === 'string') run.final = it.text;
+        if (it.type === 'agentMessage' && it.id && it.phase !== undefined) run.phases.set(it.id, it.phase ?? null);
+        if (it.type === 'agentMessage' && typeof it.text === 'string') {
+          const phase = it.phase ?? (it.id ? run.phases.get(it.id) : null) ?? null;
+          if (phase !== 'commentary') run.final = it.text;
+        }
         const t = toolOf(it);
         if (t) run.emit({ type: 'tool_execution_end', toolCallId: it.id, toolName: t.name, result: t.result, isError: t.isError });
         break;
@@ -222,7 +232,7 @@ function createCodexRuntime({ log } = {}) {
   /** A thread item as a tool call, for the trace and the record. */
   function toolOf(it) {
     switch (it.type) {
-      case 'commandExecution': return { name: 'bash', args: { command: it.command, cwd: it.cwd }, result: it.aggregatedOutput ?? null, isError: it.status === 'failed' || (typeof it.exitCode === 'number' && it.exitCode !== 0) };
+      case 'commandExecution': return { name: 'exec_command', args: { command: it.command, cwd: it.cwd }, result: it.aggregatedOutput ?? null, isError: it.status === 'failed' || (typeof it.exitCode === 'number' && it.exitCode !== 0) };
       case 'fileChange': return { name: 'edit', args: { path: (it.changes ?? []).map((c) => c.path).join(', ') }, result: it.status ?? null, isError: it.status === 'failed' || it.status === 'declined' };
       case 'mcpToolCall': return { name: `${it.server}/${it.tool}`, args: it.arguments ?? {}, result: it.result ?? it.error ?? null, isError: !!it.error };
       case 'dynamicToolCall': return { name: it.tool, args: it.arguments ?? {}, result: null, isError: it.status === 'failed' };
@@ -390,7 +400,7 @@ function createCodexRuntime({ log } = {}) {
       await ensureServer();
       const runId = randomUUID();
       const emit = (event) => { try { onEvent({ runId, event }); } catch { /* renderer gone */ } };
-      const state = { runId, threadId: null, turnId: null, text: '', final: null, waiting: false, emit, end: null, done: null,
+      const state = { runId, threadId: null, turnId: null, text: '', final: null, phases: new Map(), waiting: false, emit, end: null, done: null,
         // what this conversation already allowed for good (see README: `rule`)
         allowRules: new Set(Array.isArray(req.allowRules) ? req.allowRules.filter((s) => typeof s === 'string' && s.startsWith('codex:')) : []) };
       state.done = new Promise((resolve) => { state.end = (how) => { if (state.ended) return; state.ended = true; resolve(how); }; });
