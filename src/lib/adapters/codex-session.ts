@@ -453,7 +453,7 @@ export function buildGraphFromTurns(turns: CodexTurn[], sessionId: string, cwd?:
       noteToWire = note;
     }
     const node = makeNode(turn.question || '(tool-only turn)', turn.response, prev === null);
-    node.data.importSource = { runner: 'codex', sessionId, itemIds: turn.itemIds, ...origin };
+    node.data.importSource = { runner: 'codex', sessionId, itemIds: turn.itemIds, ...(turn.userMessageIds?.length ? { userMessageIds: turn.userMessageIds } : {}), ...origin };
     node.data.source = { question: node.data.question, response: node.data.response };
     seatTurnWork(node, turn);
     seedPlaque(node);

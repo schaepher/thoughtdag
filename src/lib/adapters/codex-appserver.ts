@@ -63,6 +63,7 @@ export function threadToTurns(thread: AppServerThread): CodexTurn[] {
         const entry = ensure();
         entry.question = text;
         entry.itemIds = [...new Set([...(id ? [id] : []), ...(t.id ? [t.id] : [])])];
+        if (id) entry.userMessageIds = [...new Set([...(entry.userMessageIds ?? []), id])];
       } else if (ty === 'agentMessage') {
         const text = typeof it.text === 'string' ? it.text : '';
         if (text.trim()) {

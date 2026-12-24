@@ -1,5 +1,4 @@
 import { set as idbSet } from 'idb-keyval';
-import { makeNode } from '../import-chat';
 import { useStore, stripTransient } from '../../store';
 import {
   useProjects, switchProject, adoptImportedProject, createProject, projectStorageKey,
@@ -8,6 +7,9 @@ import {
 import { useUiStore, toast } from '../ui-store';
 import { t, fmt } from '../../i18n';
 import { generateId } from '../../utils';
+import { nodeHeight } from '../layout';
+import { LAYOUT_V_GAP } from '../constants';
+import { getDescendantIds } from '../graph';
 import type { ThoughtNode, ThoughtEdge } from '../../types';
 
 // The canonical-canvas contract, chapter edition. One canvas = one line
@@ -23,6 +25,44 @@ import type { ThoughtNode, ThoughtEdge } from '../../types';
 // Appending and mounting never move an existing node.
 
 const APPEND_GAP = 190;
+
+/** Importer-owned notes (compaction markers and the like) annotate the
+ *  chain; they are never Q&A turns and never advance the turn ledger. */
+const isImportAnnotation = (n: ThoughtNode): boolean =>
+  n.data.importAnnotation != null || (!!n.data.importSource && n.data.stepKind === 'note');
+
+const isQaTurn = (n: ThoughtNode): boolean =>
+  !!n.data.importSource && !isImportAnnotation(n) && n.data.stepKind !== 'note';
+
+const normalizeQuestion = (q: string): string => q.trim().replace(/\s+/g, ' ');
+const firstIdOf = (n: ThoughtNode): string | undefined => n.data.importSource?.itemIds?.[0];
+const userIdsOf = (n: ThoughtNode): string[] => n.data.importSource?.userMessageIds ?? [];
+
+/** Identity, not merely position: the first message id, the explicit user
+ *  message ids, and the question wording an older card may already carry. */
+function matchesTurn(node: ThoughtNode, turn: ThoughtNode): boolean {
+  const a = firstIdOf(node), b = firstIdOf(turn);
+  if (a && b && a === b) return true;
+  const au = userIdsOf(node), bu = userIdsOf(turn);
+  if (au.length && bu.length && au.some((id) => bu.includes(id))) return true;
+  const nq = normalizeQuestion(node.data.question ?? '');
+  const tq = normalizeQuestion(turn.data.question ?? '');
+  if (!nq || !tq) return false;
+  // Legacy Codex cards concatenated independent user messages; a card that
+  // starts with this turn's question is that turn's card, and the rest is
+  // recovered as its own card.
+  return nq === tq || nq.startsWith(tq + ' ');
+}
+
+function pristine(node: ThoughtNode): boolean {
+  const src = node.data.source;
+  return !!src && node.data.question === src.question && (node.data.response ?? '') === (src.response ?? '');
+}
+
+function tracesSignature(traces: ThoughtNode['data']['processTraces']): string {
+  return JSON.stringify(traces ?? []);
+}
+
 
 export type CanonicalResult =
   | { kind: 'imported'; nodeCount: number }
@@ -110,7 +150,7 @@ export async function importOrAppendConversation(conv: import('../import-chat').
   if (!conv) return null;
 
   const built = conv.build();
-  const qa = built.nodes.filter((n) => n.data.importSource);
+  const qa = built.nodes.filter(isQaTurn);
   const tailQaId = qa.at(-1)?.id ?? built.nodes.at(-1)?.id ?? '';
   if (built.nodes.length === 0) return null;
 
@@ -218,7 +258,7 @@ export async function mountConversationToProject(
   if (!conv || !conv.sessionId) return null;
   if (findSubscription(conv.sessionId)) return importOrAppendConversation(conv); // already lives somewhere
   const built = conv.build();
-  const qa = built.nodes.filter((n) => n.data.importSource);
+  const qa = built.nodes.filter(isQaTurn);
   if (built.nodes.length === 0) return null;
   await switchProject(projectId);
   const store = useStore.getState();
@@ -226,7 +266,7 @@ export async function mountConversationToProject(
   if (!meta) return null;
   const ss = meta.sourceSession;
   const anchorNode = (ss?.sessionId ? store.nodes.find((n) => n.id === ss.tailNodeId)
-    ?? store.nodes.filter((n) => n.data.importSource?.sessionId === ss.sessionId).at(-1) : null)
+    ?? store.nodes.filter((n) => isQaTurn(n) && n.data.importSource?.sessionId === ss.sessionId).at(-1) : null)
     ?? store.nodes.at(-1) ?? null;
   if (!anchorNode) return null;
   const inSet = new Set(built.nodes.map((n) => n.id));
@@ -274,7 +314,7 @@ async function findProvenanceClaim(sessionId: string): Promise<{ projectId: stri
     }
     const byFirstId = new Map<string, string>();
     for (const n of nodes) {
-      if (n.data.importSource?.sessionId === sessionId && n.data.stepKind !== 'note') {
+      if (isQaTurn(n) && n.data.importSource?.sessionId === sessionId) {
         const k = n.data.importSource.itemIds?.[0];
         if (k) byFirstId.set(k, n.id);
       }
@@ -294,154 +334,153 @@ async function appendPastLedger(
 ): Promise<CanonicalResult> {
   await switchProject(hit.project.id);
   const store = useStore.getState();
-  // Anchor resolution, three tiers — deletion is the user's prerogative
-  // (removed mirror nodes NEVER come back), so the recorded tail may be
-  // gone: ① the entry's tail if it survives; ② the last surviving mirror
-  // node of THIS session; ③ nothing left — the appendix lands
-  // free-floating with an honest note.
-  const survivors = store.nodes.filter((n) => n.data.importSource?.sessionId === conv.sessionId);
-  const anchor = store.nodes.find((n) => n.id === hit.entry.tailNodeId) ?? survivors.at(-1) ?? null;
+  const survivors = store.nodes.filter((n) => isQaTurn(n) && n.data.importSource?.sessionId === conv.sessionId);
+  const anchor = store.nodes.find((n) => n.id === hit.entry.tailNodeId)
+    ?? survivors.at(-1) ?? null;
 
-  // Half-turn refresh: CLI files stream — the question lands first, the
-  // answer follows later. The LAST imported turn may therefore sit on
-  // the canvas answerless (or mid-answer). If its node still matches
-  // its frozen source (the user never touched it), bring content and
-  // snapshot up to date TOGETHER, so the pristine test keeps passing on
-  // the next tick; an edited node is the user's and is never
-  // overwritten. Matching is by the turn's first item id (the user
-  // message), which never changes as the answer grows.
-  const lastImported = hit.entry.importedCount > 0 && qa.length >= hit.entry.importedCount
-    ? qa[hit.entry.importedCount - 1] : null;
-  if (lastImported) {
-    const key = lastImported.data.importSource?.itemIds?.[0];
-    const node = key ? survivors.find((n) => n.data.importSource?.itemIds?.[0] === key) : undefined;
-    const src = node?.data.source;
-    const pristine = !!src && node.data.question === src.question && (node.data.response ?? '') === (src.response ?? '');
-    const fd = lastImported.data;
-    // A projection can trail the node it mirrors (a live log read before
-    // the step that carried the answer): an answer that shrank to nothing
-    // is never an update. Only a later, fuller turn overwrites.
-    const blanking = !!node && (fd.response ?? '').trim() === '' && (node.data.response ?? '').trim() !== '';
-    const textChanged = !!node && !blanking && (fd.question !== node.data.question || (fd.response ?? '') !== (node.data.response ?? ''));
-    // Arrivals land on a finished turn too: a subagent's report (task
-    // notification) reaches the file minutes after the answer that
-    // launched it. When the fresh turn carries MORE tool attachments and
-    // the node's own are its untouched prefix, append the newcomers —
-    // keeping the node's attachment objects (and the ids the user's
-    // exclusions point at) as they are.
-    const oldAtts = node?.data.attachments ?? [];
+  // Match every built turn to its surviving canvas card by identity, not by
+  // the ledger count: counts drift (a live claim, a deleted card, a history
+  // replayed from compaction) while a message id does not. Matched cards
+  // refresh in place when untouched by the user, including process/tool
+  // data; unmatched turns are the missing rounds to fill.
+  let nodes = [...store.nodes];
+  let edges = [...store.edges];
+  const used = new Set<string>();
+  const canvasByBuiltId = new Map<string, string>();
+  const missing: ThoughtNode[] = [];
+  let anyUpdate = false;
+  const updated = new Map<string, ThoughtNode>();
+
+  for (const turn of qa) {
+    const match = survivors.find((n) => !used.has(n.id) && matchesTurn(n, turn));
+    if (!match) {
+      missing.push(turn);
+      continue;
+    }
+    used.add(match.id);
+    canvasByBuiltId.set(turn.id, match.id);
+    if (!pristine(match)) continue;
+    const fd = turn.data;
+    const blanking = (fd.response ?? '').trim() === '' && (match.data.response ?? '').trim() !== '';
+    const textChanged = !blanking && (fd.question !== match.data.question || (fd.response ?? '') !== (match.data.response ?? ''));
+    const oldAtts = match.data.attachments ?? [];
     const newAtts = fd.attachments ?? [];
-    const attachmentsGrew = !!node && newAtts.length > oldAtts.length && oldAtts.every((a, i) => newAtts[i]?.name === a.name);
-    const changed = textChanged || attachmentsGrew;
-    if (node && pristine && changed) {
-      const attachments = textChanged ? fd.attachments : [...oldAtts, ...newAtts.slice(oldAtts.length)];
-      useStore.setState((s) => ({
-        nodes: s.nodes.map((n) => (n.id === node.id ? {
-          ...n,
-          data: {
-            ...n.data,
-            question: fd.question, response: fd.response,
-            responses: fd.responses, responseIndex: fd.responseIndex,
-            tokenCount: fd.tokenCount, attachments,
-            importSource: fd.importSource, source: fd.source,
-          },
-        } : n)),
-      }));
-      useStore.getState().recomputeStaleness();
-    }
+    const attachmentsGrew = newAtts.length > oldAtts.length && oldAtts.every((a, i) => newAtts[i]?.name === a.name);
+    const processChanged = (fd.processText ?? '') !== (match.data.processText ?? '');
+    const tracesChanged = tracesSignature(fd.processTraces) !== tracesSignature(match.data.processTraces);
+    const mergedSource = fd.importSource ? {
+      ...fd.importSource,
+      itemIds: [...new Set([...(match.data.importSource?.itemIds ?? []), ...(fd.importSource.itemIds ?? [])])],
+      ...((match.data.importSource?.userMessageIds ?? fd.importSource.userMessageIds) ? { userMessageIds: [...new Set([...(match.data.importSource?.userMessageIds ?? []), ...(fd.importSource.userMessageIds ?? [])])] } : {}),
+    } : match.data.importSource;
+    const sourceChanged = JSON.stringify(mergedSource) !== JSON.stringify(match.data.importSource);
+    if (!textChanged && !attachmentsGrew && !processChanged && !tracesChanged && !sourceChanged) continue;
+    const attachments = textChanged ? fd.attachments : (attachmentsGrew ? [...oldAtts, ...newAtts.slice(oldAtts.length)] : match.data.attachments);
+    const next: ThoughtNode = {
+      ...match,
+      data: {
+        ...match.data,
+        ...(textChanged ? {
+          question: fd.question, response: fd.response, responses: fd.responses, responseIndex: fd.responseIndex,
+          tokenCount: fd.tokenCount, source: fd.source ?? { question: fd.question, response: fd.response },
+        } : {}),
+        ...(textChanged || attachmentsGrew ? { attachments } : {}),
+        ...(processChanged && fd.processText !== undefined ? { processText: fd.processText } : {}),
+        ...(tracesChanged && fd.processTraces !== undefined ? { processTraces: fd.processTraces } : {}),
+        ...(sourceChanged ? { importSource: mergedSource } : {}),
+      },
+    };
+    updated.set(match.id, next);
+    if (textChanged) anyUpdate = true;
   }
+  if (updated.size > 0) nodes = nodes.map((n) => updated.get(n.id) ?? n);
 
-  if (qa.length <= hit.entry.importedCount) {
-    if (opts.focusOnRefresh !== false) useUiStore.getState().setArrivalFocusNodeId(anchor?.id ?? null);
-    return { kind: 'opened' };
-  }
+  // Fill missing turns. A missing turn can sit in the middle (a history
+  // recovered across compaction): insert it between its built parent and
+  // the already-mapped child, shifting that child's subtree down so the
+  // arrow order stays intact and no earlier card is rewritten.
+  const builtById = new Map(built.nodes.map((n) => [n.id, n]));
+  const added: string[] = [];
+  const pushEdge = (source: string, target: string, template?: ThoughtEdge): void => {
+    if (!source || !target) return;
+    if (edges.some((e) => e.source === source && e.target === target && !e.data?.isCrossLink)) return;
+    edges.push({
+      id: generateId(), source, target, type: 'smoothstep',
+      ...(template?.sourceHandle ? { sourceHandle: template.sourceHandle } : {}),
+      ...(template?.targetHandle ? { targetHandle: template.targetHandle } : {}),
+      ...(template?.style ? { style: template.style } : {}),
+      ...(template?.markerEnd ? { markerEnd: template.markerEnd } : {}),
+      ...(template?.data && !template.data.isBranchFromSelection ? { data: template.data } : {}),
+    } as ThoughtEdge);
+  };
+  const shiftSubtree = (rootId: string, delta: number): void => {
+    const ids = new Set([rootId, ...getDescendantIds(rootId, edges)]);
+    nodes = nodes.map((n) => (ids.has(n.id) ? { ...n, position: { x: n.position.x, y: n.position.y + delta } } : n));
+  };
 
-  const firstNew = qa[hit.entry.importedCount];
-  const from = built.nodes.findIndex((n) => n.id === firstNew.id);
-  const appendix = built.nodes.slice(from);
-  const inSet = new Set(appendix.map((n) => n.id));
-  const innerEdges = built.edges.filter((e) => inSet.has(e.source) && inSet.has(e.target));
-  // Tree-aware re-attachment: a session is a TREE (Esc-rewind forks it),
-  // so an appendix turn's real parent may be an ALREADY-IMPORTED turn.
-  // Map those cross-boundary edges onto the surviving canvas nodes (by
-  // the turn's first item id); an appendix root left parentless falls
-  // back to the anchor, exactly the old linear behavior.
-  const canvasByFirstId = new Map<string, string>();
-  for (const n of survivors) {
-    const k = n.data.importSource?.itemIds?.[0];
-    if (k) canvasByFirstId.set(k, n.id);
-  }
-  const builtFirstId = new Map<string, string>();
-  for (const n of built.nodes) {
-    const k = n.data.importSource?.itemIds?.[0];
-    if (k && !inSet.has(n.id)) builtFirstId.set(n.id, k);
-  }
-  const crossEdges: ThoughtEdge[] = [];
-  for (const e of built.edges) {
-    if (!inSet.has(e.target) || inSet.has(e.source)) continue;
-    const k = builtFirstId.get(e.source);
-    const canvasId = k ? canvasByFirstId.get(k) : undefined;
-    if (canvasId) crossEdges.push({ ...e, id: generateId(), source: canvasId });
-  }
-  const crossTargets = new Set(crossEdges.map((e) => e.target));
-
-  let moved: ThoughtNode[];
-  let extraEdges: ThoughtEdge[];
-  if (anchor) {
-    const seg = placeSegment(store, appendix, innerEdges, anchor, false);
-    moved = seg.moved;
-    // placeSegment's automatic anchor edge is the LINEAR fallback: drop
-    // it when the appendix head found its real parent among the
-    // survivors, and give every other parentless appendix root the same
-    // anchor fallback the head gets.
-    const hasInner = new Set(innerEdges.map((e) => e.target));
-    extraEdges = seg.edges.filter((e) => !(e.source === anchor.id && crossTargets.has(e.target)));
-    for (const n of moved) {
-      if (n.id === moved[0].id) continue;
-      if (!hasInner.has(n.id) && !crossTargets.has(n.id) && n.data.stepKind !== 'note') {
-        extraEdges.push({ id: generateId(), source: anchor.id, target: n.id, type: 'smoothstep' } as ThoughtEdge);
+  for (const turn of missing) {
+    const created: ThoughtNode = {
+      ...turn,
+      position: { ...turn.position },
+      data: { ...turn.data },
+    };
+    const parentBuilt = built.edges
+      .filter((e) => e.target === turn.id && !e.data?.isCrossLink)
+      .map((e) => builtById.get(e.source))
+      .find((n): n is ThoughtNode => !!n && isQaTurn(n));
+    const childBuilt = built.edges
+      .filter((e) => e.source === turn.id && !e.data?.isCrossLink)
+      .map((e) => builtById.get(e.target))
+      .find((n): n is ThoughtNode => !!n && isQaTurn(n) && canvasByBuiltId.has(n.id));
+    const parentCanvas = parentBuilt ? canvasByBuiltId.get(parentBuilt.id) : undefined;
+    const parentNode = parentCanvas ? nodes.find((n) => n.id === parentCanvas) : anchor;
+    const childCanvas = childBuilt ? canvasByBuiltId.get(childBuilt.id) : undefined;
+    const childNode = childCanvas ? nodes.find((n) => n.id === childCanvas) : undefined;
+    const height = nodeHeight(created);
+    if (parentNode) {
+      const parentEdge = childNode ? edges.find((e) => e.source === parentNode.id && e.target === childNode.id && !e.data?.isCrossLink) : undefined;
+      const y = parentNode.position.y + nodeHeight(parentNode) + LAYOUT_V_GAP;
+      if (childNode && parentEdge) {
+        shiftSubtree(childNode.id, height + LAYOUT_V_GAP);
+        edges = edges.filter((e) => e.id !== parentEdge.id);
+        pushEdge(parentNode.id, created.id, parentEdge);
+        pushEdge(created.id, childNode.id, parentEdge);
+      } else {
+        pushEdge(parentNode.id, created.id);
       }
+      created.position = { x: parentNode.position.x, y };
+    } else if (childNode) {
+      created.position = { x: childNode.position.x - 60, y: Math.max(0, childNode.position.y - height - LAYOUT_V_GAP) };
+      pushEdge(created.id, childNode.id);
+    } else {
+      const maxX = nodes.length ? Math.max(...nodes.map((n) => n.position.x)) : 0;
+      created.position = { x: maxX + 560, y: 0 };
+      if (anchor) pushEdge(anchor.id, created.id);
     }
-    extraEdges = [...extraEdges, ...crossEdges];
-  } else {
-    // every earlier mirror node was removed by hand: land beside the
-    // canvas, say so, and do not pretend to continue anything
-    const maxX = store.nodes.length ? Math.max(...store.nodes.map((n) => n.position.x)) : 0;
-    const dx = maxX + 560 - appendix[0].position.x;
-    const dy = -appendix[0].position.y;
-    moved = appendix.map((n): ThoughtNode => ({ ...n, position: { x: n.position.x + dx, y: n.position.y + dy } }));
-    const note = makeNote(orphanNoteText(qa.length - hit.entry.importedCount), moved[0]);
-    moved = [note, ...moved];
-    extraEdges = [
-      { id: generateId(), source: note.id, target: moved[1].id, type: 'smoothstep' } as ThoughtEdge,
-      ...innerEdges,
-    ];
+    nodes.push(created);
+    canvasByBuiltId.set(turn.id, created.id);
+    added.push(created.id);
   }
 
-  store.pushHistory();
-  useStore.setState((s) => ({ nodes: [...s.nodes, ...moved], edges: [...s.edges, ...extraEdges] }));
-  store.pushHistory();
-  await patchLedgerEntry(hit.project.id, conv.sessionId!, { importedCount: qa.length, tailNodeId: tailQaId });
-  useUiStore.getState().setArrivalFocusNodeId(moved[anchor ? 0 : 1].id);
-  return { kind: 'appended', turns: qa.length - hit.entry.importedCount };
+  if (updated.size > 0 || added.length > 0) {
+    if (added.length > 0) store.pushHistory();
+    useStore.setState({ nodes, edges });
+    if (added.length > 0) useStore.getState().pushHistory();
+    useStore.getState().recomputeStaleness();
+  }
+
+  if (added.length > 0 || anyUpdate) {
+    await patchLedgerEntry(hit.project.id, conv.sessionId!, {
+      importedCount: qa.length,
+      tailNodeId: canvasByBuiltId.get(tailQaId) ?? anchor?.id ?? added.at(-1) ?? '',
+    });
+  }
+  if (opts.focusOnRefresh !== false) {
+    useUiStore.getState().setArrivalFocusNodeId(added.at(-1) ?? canvasByBuiltId.get(tailQaId) ?? anchor?.id ?? null);
+  }
+  return added.length > 0 ? { kind: 'appended', turns: added.length } : { kind: 'opened' };
 }
 
-function orphanNoteText(n: number): string {
-  return `[Mirror] The source session grew by ${n} turn(s); the earlier mirrored turns were removed from this canvas by hand, so the new turns land here on their own.`;
-}
-
-function makeNote(text: string, beside: ThoughtNode): ThoughtNode {
-  const note = makeNode(text, '', false);
-  note.data.stepKind = 'note';
-  // mirror-owned, not hand-made: provenance rides along (see the
-  // uniqueness check — nodes WITHOUT importSource are the user's own)
-  note.data.importSource = beside.data.importSource
-    ? { ...beside.data.importSource, itemIds: [] }
-    : undefined;
-  note.width = 460;
-  note.position = { x: beside.position.x - 520, y: beside.position.y };
-  return note;
-}
 
 /** How much of this canvas is one of a kind? Coverage is a RELATIONSHIP
  *  question: only nodes whose provenance matches the MAIN subscribed
@@ -469,7 +508,7 @@ export async function canvasUniqueness(projectId: string): Promise<CanvasUniquen
     } catch { return 'diverged-mirror'; } // unreadable — warn high, never low
   }
   const sid = meta.sourceSession.sessionId;
-  const mirror = nodes.filter((n) => n.data.importSource?.sessionId === sid);
+  const mirror = nodes.filter((n) => isQaTurn(n) && n.data.importSource?.sessionId === sid);
   const diverged =
     nodes.some((n) => !n.data.importSource)
     || nodes.some((n) => n.data.importSource && n.data.importSource.sessionId !== sid)
@@ -499,6 +538,7 @@ export async function unsubscribeOrphanedSessions(): Promise<void> {
   if (subscribed.length === 0) return;
   const alive = new Set<string>();
   for (const n of useStore.getState().nodes) {
+    if (!isQaTurn(n)) continue;
     const sid = n.data.importSource?.sessionId;
     if (sid) alive.add(sid);
   }
@@ -535,7 +575,7 @@ export async function mergeSessionsIntoProject(
     if (findSubscription(sid)) { skipped++; continue; }
     const built = conv.build();
     if (built.nodes.length === 0) { skipped++; continue; }
-    const qa = built.nodes.filter((n) => n.data.importSource);
+    const qa = built.nodes.filter(isQaTurn);
     const cur = useStore.getState().nodes;
     const rightEdge = cur.reduce((acc, n) => Math.max(acc, n.position.x + (n.width ?? n.measured?.width ?? 540)), -Infinity);
     const topEdge = cur.reduce((acc, n) => Math.min(acc, n.position.y), Infinity);

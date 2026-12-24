@@ -327,6 +327,8 @@ export interface ThoughtData extends Record<string, unknown> {
       against it. */
   importSource?: {
     runner: string; sessionId: string; itemIds: string[]; cwd?: string;
+    /** the user message ids that opened each card, where the runner has them */
+    userMessageIds?: string[];
     /** a run the parent turn delegated (Pi's subagent tool, Claude Code's Agent, a Codex child
         thread): the agent's name in the runner's words, and the first item id of the turn that
         delegated — the node hangs off that turn as a branch */
