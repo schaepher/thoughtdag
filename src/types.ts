@@ -332,6 +332,9 @@ export interface ThoughtData extends Record<string, unknown> {
         delegated — the node hangs off that turn as a branch */
     subagent?: { agent: string; of: string };
   };
+  /** Importer-owned annotation (e.g. a compaction marker) — not a Q&A turn,
+      and never part of the turn ledger. */
+  importAnnotation?: string;
   /** Frozen snapshot of the SOURCE projection at import time. The working
       question/response fields are free to iterate; this never changes, so
       "has this node diverged from its source?" is a field comparison, and

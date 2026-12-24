@@ -184,5 +184,34 @@ check('Codex: the process trace keeps the complete call and the complete result'
 check('Codex: the attachment still clips its copy', toolStepIds(commentaryBuilt[0].data).length === 1 && commentaryBuilt[0].data.attachments[0].content.length < longResult.length);
 check('Codex: process and answer stay separate in context', !textOf(buildContext(commentaryBuilt[0].id, commentaryBuilt, [])).includes('Working on it.') && textOf(buildContext(commentaryBuilt[0].id, commentaryBuilt, [])).includes('Final answer'));
 
+// ── Codex: a compaction window replays its surviving user history ──
+const userItem = (id, text, turnId = 'turn-c') => ({ type: 'response_item', payload: { type: 'message', id, role: 'user', content: [{ type: 'input_text', text }], internal_chat_message_metadata_passthrough: { turn_id: turnId, content_item_kinds: ['user.text'] } } });
+const compactionWorld = feed(new CodexSessionCollector(), [
+  { type: 'session_meta', payload: { id: 'cx-compact', cwd: '/w', timestamp: '2026-10-27T13:00:00Z' } },
+  { type: 'turn_context', payload: { turn_id: 'turn-c' } },
+  userItem('msg-u1', 'Old question'),
+  { type: 'response_item', payload: { type: 'message', id: 'msg-a1', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'Old answer' }] } },
+  { type: 'compacted', payload: {
+    message: 'Another language model started to solve this problem',
+    replacement_history: [
+      { type: 'message', id: 'msg-u1', role: 'user', content: [{ type: 'input_text', text: 'Old question' }], internal_chat_message_metadata_passthrough: { turn_id: 'turn-c', content_item_kinds: ['user.text'] } },
+      // this user prompt survived only in the compacted window
+      { type: 'message', id: 'msg-u-missing', role: 'user', content: [{ type: 'input_text', text: 'Missing prompt from before compaction' }], internal_chat_message_metadata_passthrough: { turn_id: 'turn-c', content_item_kinds: ['user.text'] } },
+      { type: 'message', id: 'msg-summary', role: 'user', content: [{ type: 'input_text', text: 'Another language model started to solve this problem\ncompaction summary' }] },
+    ],
+  } },
+  { type: 'turn_context', payload: { turn_id: 'turn-d' } },
+  userItem('msg-u3', 'After compaction', 'turn-d'),
+  { type: 'response_item', payload: { type: 'message', id: 'msg-a3', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'Post-compaction answer' }] } },
+]);
+const compactedBuilt = compactionWorld.toConversation().build();
+const compactedQa = qaNodes(compactedBuilt);
+check('Codex: compaction history adds the missing user prompt and does not duplicate matched cards', compactedQa.map((n) => n.data.question).join('|') === 'Old question|Missing prompt from before compaction|After compaction', JSON.stringify(compactedQa.map((n) => n.data.question)));
+check('Codex: the compaction summary is not a question', !compactedQa.some((n) => n.data.question.includes('compaction summary')));
+const compactedNote = compactedBuilt.nodes.find((n) => n.data.stepKind === 'note' && n.data.importAnnotation);
+check('Codex: the compaction card is marked as an annotation', !!compactedNote && compactedNote.data.importAnnotation === 'compaction');
+const compactedEdge = compactedBuilt.edges.find((e) => e.source === compactedNote?.id);
+check('Codex: the compaction note is a cross-link annotation, not a chain parent', !!compactedEdge?.data?.isCrossLink, JSON.stringify(compactedEdge?.data));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

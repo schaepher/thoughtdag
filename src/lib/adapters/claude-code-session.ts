@@ -352,7 +352,7 @@ function buildGraphFromTurns(turns: Turn[], sessionId: string, cwd?: string): { 
     const parent = turn.parentItemId ? byItem.get(turn.parentItemId) : undefined;
     if (parent) link(parent, node);
     else if (prev) link(prev, node);
-    if (noteToWire) link(noteToWire, node);
+    if (noteToWire) edges.push({ id: generateId(), source: noteToWire.id, target: node.id, type: 'smoothstep', data: { isCrossLink: true } } as ThoughtEdge);
     for (const id of turn.itemIds) byItem.set(id, node);
     prev = node;
   }

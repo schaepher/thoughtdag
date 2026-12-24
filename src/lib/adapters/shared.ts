@@ -118,6 +118,7 @@ export function dropSelfCommandTurns<T extends { question: string }>(turns: T[])
  *  one width hint they need travels on the node. */
 export function markImporterNote(note: ThoughtNode): void {
   note.width = 460;
+  note.data.importAnnotation = note.data.importAnnotation ?? 'compaction';
 }
 
 /** The plaque an imported turn wears when zoomed out, and the line its

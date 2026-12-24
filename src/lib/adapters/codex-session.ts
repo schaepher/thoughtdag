@@ -63,6 +63,8 @@ interface RolloutLine {
     output?: unknown;
     // token_count events
     info?: { total_token_usage?: { reasoning_output_tokens?: number }; last_token_usage?: { reasoning_output_tokens?: number } } | null;
+    // compacted
+    replacement_history?: unknown[];
     // response_item/message
     phase?: string | null;
     internal_chat_message_metadata_passthrough?: {
@@ -83,6 +85,8 @@ export interface CodexTurn {
   reasoningTokens?: number;
   /** assistant commentary belonging to this turn, separated from the final answer */
   processText?: string;
+  /** the user message ids that opened this card */
+  userMessageIds?: string[];
 }
 
 const clip = clipText;
@@ -181,10 +185,16 @@ export class CodexSessionCollector {
     }
     if (line.type === 'response_item' || line.type === 'event_msg') this.sawItems = true;
     if (line.type === 'compacted') {
-      // the runner replaced its live history with a summary here — an
-      // honest projection keeps that boundary visible
+      // The runner replaced its live history with a summary here. Keep the
+      // boundary visible and replay the surviving history: the post-compaction
+      // window can carry a user message that the raw pre-boundary records no
+      // longer expose. Merge by user message / turn identity, never as
+      // another copy of cards the rollout already has.
       this.flush();
       this.pendingCompaction = '[Compaction] The source runner compacted its history here. Everything above this point reached later turns only as a summary.';
+      if (Array.isArray(p.replacement_history) && p.replacement_history.length > 0) {
+        this.mergeHistoryTurns(this.historyTurns(p.replacement_history));
+      }
       return;
     }
     if (line.type === 'turn_context' || (line.type === 'event_msg' && p.type === 'task_started')) {
@@ -224,6 +234,7 @@ export class CodexSessionCollector {
           const ids = p.id ? [p.id, ...this.activeTurnIds] : [...this.activeTurnIds];
           this.current = {
             question: text, response: '', itemIds: [...new Set(ids)], tools: [],
+            ...(p.id ? { userMessageIds: [p.id] } : {}),
             ...(line.timestamp ? { at: line.timestamp } : {}),
           };
           if (this.pendingCompaction) {
@@ -263,6 +274,98 @@ export class CodexSessionCollector {
     }
   }
 
+  /** The post-compaction window as turns, read through this same collector
+   *  so phases, tools and user-message splitting behave identically. */
+  private historyTurns(items: unknown[]): CodexTurn[] {
+    const replay = new CodexSessionCollector();
+    replay.sessionId = this.sessionId;
+    replay.sawItems = true;
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const payload = item as NonNullable<RolloutLine['payload']>;
+      const meta = payload.internal_chat_message_metadata_passthrough;
+      // A summary can be encoded as a user-role message; only real user text
+      // (or a message with no metadata to tell) opens a card, and the text
+      // filter in userPartText drops the summary prefix as well.
+      if (payload.role === 'user' && Array.isArray(meta?.content_item_kinds) && !meta.content_item_kinds.includes('user.text')) continue;
+      const ms = typeof meta?.create_time === 'number' && meta.create_time > 0 ? meta.create_time * 1000 : null;
+      replay.feed({
+        type: 'response_item',
+        ...(ms ? { timestamp: new Date(ms).toISOString() } : {}),
+        payload,
+      });
+    }
+    replay.flush();
+    return replay.turns;
+  }
+
+  /** Merge a surviving history into the cards already read, preserving the
+   *  history's order around matched cards and filling gaps it exposes. */
+  private mergeHistoryTurns(history: CodexTurn[]): void {
+    if (history.length === 0) return;
+    const existing = this.turns;
+    const used = new Set<number>();
+    const matches = new Map<CodexTurn, number>();
+    for (const h of history) {
+      let idx = -1;
+      if (h.userMessageIds?.length) {
+        for (let i = 0; i < existing.length; i++) {
+          if (!used.has(i) && existing[i].userMessageIds?.some((id) => h.userMessageIds!.includes(id))) { idx = i; break; }
+        }
+      }
+      if (idx < 0) {
+        for (let i = 0; i < existing.length; i++) {
+          if (used.has(i)) continue;
+          const e = existing[i];
+          // Different explicit user messages stay different cards even when
+          // they share one Codex turn id.
+          if (e.userMessageIds?.length && h.userMessageIds?.length) continue;
+          if (e.itemIds.some((id) => h.itemIds.includes(id))) { idx = i; break; }
+          if (e.question.trim() && e.question.trim() === h.question.trim()) { idx = i; break; }
+        }
+      }
+      matches.set(h, idx);
+      if (idx >= 0) {
+        used.add(idx);
+        const e = existing[idx];
+        if (!e.question.trim() && h.question) e.question = h.question;
+        else if (h.question && e.userMessageIds?.some((id) => h.userMessageIds?.includes(id)) && h.question.length > e.question.length) e.question = h.question;
+        if (!e.at && h.at) e.at = h.at;
+        if (!e.response && h.response) e.response = h.response;
+        if (!e.processText && h.processText) e.processText = h.processText;
+        if (!e.reasoningTokens && h.reasoningTokens) e.reasoningTokens = h.reasoningTokens;
+        for (const tool of h.tools) {
+          if (!e.tools.some((t) => (tool.nativeCallId && t.nativeCallId === tool.nativeCallId) || (t.name === tool.name && t.call === tool.call && t.result === tool.result))) e.tools.push(tool);
+        }
+        e.itemIds = [...new Set([...e.itemIds, ...h.itemIds])];
+        if (h.userMessageIds?.length) e.userMessageIds = [...new Set([...(e.userMessageIds ?? []), ...h.userMessageIds])];
+      }
+    }
+    // Unmatched surviving turns are gaps the raw rollout did not carry. Put
+    // them before the next matched card in history order (or at the end).
+    const before = new Map<CodexTurn, CodexTurn[]>();
+    const tail: CodexTurn[] = [];
+    let nextAnchor: CodexTurn | null = null;
+    for (let i = history.length - 1; i >= 0; i--) {
+      const h = history[i];
+      const idx = matches.get(h) ?? -1;
+      if (idx >= 0) { nextAnchor = existing[idx]; continue; }
+      if (nextAnchor) {
+        const list = before.get(nextAnchor) ?? [];
+        list.unshift(h);
+        before.set(nextAnchor, list);
+      } else {
+        tail.unshift(h);
+      }
+    }
+    const merged: CodexTurn[] = [];
+    for (const e of existing) {
+      merged.push(...(before.get(e) ?? []), e);
+    }
+    merged.push(...tail);
+    this.turns = merged;
+  }
+
   finish(): { sessionId: string; title: string; turns: CodexTurn[]; subagent: boolean; cwd?: string } | null {
     this.flush();
     if (!this.sessionId || !this.sawItems) return null;
@@ -283,6 +386,7 @@ export class CodexSessionCollector {
         if (turn.processText) prev.processText = prev.processText ? `${prev.processText}\n\n${turn.processText}` : turn.processText;
         prev.tools.push(...turn.tools);
         prev.itemIds.push(...turn.itemIds);
+        if (turn.userMessageIds?.length) prev.userMessageIds = [...new Set([...(prev.userMessageIds ?? []), ...turn.userMessageIds])];
         if (turn.reasoningTokens) prev.reasoningTokens = (prev.reasoningTokens ?? 0) + turn.reasoningTokens;
       } else {
         if (carriedCompaction && !turn.compactionBefore) turn.compactionBefore = carriedCompaction;
@@ -355,7 +459,7 @@ export function buildGraphFromTurns(turns: CodexTurn[], sessionId: string, cwd?:
     seedPlaque(node);
     nodes.push(node);
     if (prev) edges.push({ id: generateId(), source: prev.id, target: node.id, type: 'smoothstep' } as ThoughtEdge);
-    if (noteToWire) edges.push({ id: generateId(), source: noteToWire.id, target: node.id, type: 'smoothstep' } as ThoughtEdge);
+    if (noteToWire) edges.push({ id: generateId(), source: noteToWire.id, target: node.id, type: 'smoothstep', data: { isCrossLink: true } } as ThoughtEdge);
     attachSubagentBranches(node, turn, nodes, edges, 'codex', sessionId, cwd);
     prev = node;
   }
