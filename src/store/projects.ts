@@ -214,6 +214,11 @@ export function bootProjects(): Promise<void> {
     toast('error', t('toast.projectsLoadFailed'));
     useStore.persist.setOptions({ name: projectStorageKey('recovery') });
     await useStore.persist.rehydrate();
+    // a failed boot must not be cached: the next call (a live-mirror sweep,
+    // a deep link, a canvas switch) retries the recovery instead of living
+    // with the first failure forever
+    bootPromise = null;
+    throw e;
   });
   return bootPromise;
 }

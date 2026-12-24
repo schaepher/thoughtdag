@@ -199,6 +199,28 @@ export async function agentOutbound(model: string | undefined, nodeId?: string):
       const sessionPath = await agentSessionFile(runtime, entry.sessionId, parent);
       return sessionPath ? { cwd: sessionCwd ?? choice.cwd, sessionPath, continue: true } : { cwd: choice.cwd };
     }
+    // a page-generated agent turn the ledger lost, or whose tail moved on:
+    // the parent's own record still names the session it ran in. Continue
+    // that session when no successor already carries a newer turn of it —
+    // without this, the whole canvas context is written into a fresh
+    // session (a Codex `thread/start` where `thread/resume` belonged).
+    // Claude Code keeps its own earlier-turn branching semantics below.
+    const own = parent?.data.agentSession;
+    if (runtime !== 'claude-code' && own?.runtime === runtime && own.sessionId) {
+      const downstream = new Set<string>();
+      const queue = edges.filter((e) => e.source === parentId).map((e) => e.target);
+      while (queue.length) {
+        const id = queue.shift()!;
+        if (id === nodeId || downstream.has(id)) continue;
+        downstream.add(id);
+        for (const e of edges) if (e.source === id) queue.push(e.target);
+      }
+      const superseded = nodes.some((n) => downstream.has(n.id) && n.data.importSource?.runner === runtime && n.data.importSource?.sessionId === own.sessionId);
+      if (!superseded) {
+        const sessionPath = own.sessionFile ?? await agentSessionFile(runtime, own.sessionId, parent);
+        if (sessionPath) return { cwd: sessionCwd ?? choice.cwd, sessionPath, continue: true };
+      }
+    }
     // an earlier turn: Claude Code resumes at any entry of its transcript,
     // and a turn's last item is its last entry (a delegated run's items are
     // tool call ids, not entries)

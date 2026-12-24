@@ -14,9 +14,9 @@
 //      (the CLI's `errors`, or its last stderr line when it printed no result)
 //
 // Run: node scripts/test-claude-fork.mjs
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, delimiter } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
@@ -63,7 +63,7 @@ function canvas({ extraNodes = [], extraEdges = [], ledger = true, agentCwd, ses
   globalThis.__projects = { activeId: 'p1', projects: [{ id: 'p1', ...(ledger ? { sourceSession: ss } : {}), ...(agentCwd ? { agentCwd } : {}) }] };
   globalThis.window = {
     desktopAgents: { workspace: async () => WS },
-    desktopSessions: { roots: async () => [{ key: 'claude-projects', path: PROJ }], list: async () => sessionFiles.map((rel) => ({ rel })) },
+    desktopSessions: { roots: async () => [{ key: 'claude-projects', path: PROJ }, { key: 'codex-sessions', path: PROJ }], list: async () => sessionFiles.map((rel) => ({ rel })) },
   };
 }
 const CC = 'claude/claude-code/opus';
@@ -100,14 +100,56 @@ r = await asked(['G'], CC, {
 });
 ok('off a branch\'s own tail: continues the branch', r?.continue === true && !r.forkEntryId && r.sessionPath === `${PROJ}/-work-project/${F}.jsonl`, show(r));
 
+// ── a page-generated Codex turn without a ledger entry ──
+// The canvas's ledger lost the session (or its tail moved on), but the
+// parent node still carries the agentSession the page stamped on it: a
+// question off that node continues the SAME Codex session instead of
+// opening a fresh one and writing the whole canvas context into it.
+const CX = 'codex/gpt-5';
+const CXS = '99999999-9999-4999-8999-999999999999';
+const CXF = `${PROJ}/codex-sessions/2026/12/24/rollout-${CXS}.jsonl`;
+r = await asked(['X'], CX, {
+  extraNodes: [{ id: 'X', data: { question: 'x', response: 'x', agentSession: { runtime: 'codex', sessionId: CXS, sessionFile: CXF, cwd: CWD, continued: true }, importSource: { runner: 'codex', sessionId: CXS, itemIds: ['x-u', 'x-1'], cwd: CWD } } }],
+  extraEdges: [edge('D', 'X')],
+});
+ok('off a page-generated Codex turn with no ledger entry: continues its session', r?.continue === true && !r.forkEntryId && r.sessionPath === CXF && r.cwd === CWD, show(r));
+r = await asked(['X'], CX, {
+  extraNodes: [
+    { id: 'X', data: { question: 'x', response: 'x', agentSession: { runtime: 'codex', sessionId: CXS, sessionFile: CXF, cwd: CWD, continued: true }, importSource: { runner: 'codex', sessionId: CXS, itemIds: ['x-u', 'x-1'], cwd: CWD } } },
+    { id: 'Y', data: { question: 'y', response: 'y', importSource: { runner: 'codex', sessionId: CXS, itemIds: ['y-u', 'y-1'], cwd: CWD } } },
+  ],
+  extraEdges: [edge('D', 'X'), edge('X', 'Y')],
+});
+ok('a successor already carries a newer turn of that session: a fresh session', fresh(r), show(r));
+r = await asked(['X'], CX, {
+  extraNodes: [{ id: 'X', data: { question: 'x', response: 'x', agentSession: { runtime: 'codex', sessionId: CXS, sessionFile: null, cwd: CWD, continued: true }, importSource: { runner: 'codex', sessionId: CXS, itemIds: ['x-u', 'x-1'], cwd: CWD } } }],
+  extraEdges: [edge('D', 'X')],
+  sessionFiles: [`codex-sessions/2026/12/24/rollout-${CXS}.jsonl`],
+});
+ok('no session file on the node: the root listing finds it', r?.continue === true && r.sessionPath === CXF, show(r));
+r = await asked(['X'], CX, {
+  extraNodes: [{ id: 'X', data: { question: 'x', response: 'x', agentSession: { runtime: 'codex', sessionId: CXS, sessionFile: null, cwd: CWD, continued: true }, importSource: { runner: 'codex', sessionId: CXS, itemIds: ['x-u', 'x-1'], cwd: CWD } } }],
+  extraEdges: [edge('D', 'X')],
+  sessionFiles: [],
+});
+ok('no session file anywhere: a fresh session', fresh(r), show(r));
+r = await asked(['X'], CX, {
+  extraNodes: [{ id: 'X', data: { question: 'x', response: 'x', agentSession: { runtime: 'codex', sessionId: CXS, sessionFile: CXF, cwd: '/elsewhere', continued: true }, importSource: { runner: 'codex', sessionId: CXS, itemIds: ['x-u', 'x-1'], cwd: '/elsewhere' } } }],
+  extraEdges: [edge('D', 'X')],
+});
+ok('the parent ran in another directory: a fresh session in the canvas\'s own', fresh(r), show(r));
+
 // ── 2. the runtime against a stand-in claude ──
+// Windows resolves a `.cmd` through the npm shim layout (where.cjs's
+// agentCommand reads `%~dp0\node_modules\...` out of the batch file), so
+// the stand-in ships as that layout everywhere; POSIX runs the script.
 const home = join(tmp, 'home');
-const bin = join(tmp, 'bin');
 const work = join(tmp, 'work');
-for (const d of [home, bin, work]) mkdirSync(d, { recursive: true });
+mkdirSync(home, { recursive: true });
+mkdirSync(work, { recursive: true });
 const argvLog = join(tmp, 'argv.json');
 const NEW = '33333333-3333-4333-8333-333333333333';
-writeFileSync(join(bin, 'claude'), `#!${process.execPath}
+const standin = `
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.writeFileSync(${JSON.stringify(argvLog)}, JSON.stringify(args));
@@ -117,10 +159,23 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 out({ type: 'system', subtype: 'init', session_id: ${JSON.stringify(NEW)} });
 if (at === 'missing') { out({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['No message found with message.uuid of: missing'] }); process.stderr.write('No message found with message.uuid of: missing\\n'); process.exit(1); }
 process.stdin.once('data', () => { out({ type: 'result', subtype: 'success', result: 'ok' }); process.exit(0); });
-`);
-chmodSync(join(bin, 'claude'), 0o755);
+`;
+let claudeBin;
+if (process.platform === 'win32') {
+  const pkg = join(tmp, 'node_modules', '@anthropic-ai', 'claude-code');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@anthropic-ai/claude-code', bin: { claude: 'cli.js' } }));
+  writeFileSync(join(pkg, 'cli.js'), standin);
+  writeFileSync(join(tmp, 'claude.cmd'), 'node "%~dp0node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n');
+  claudeBin = tmp;
+} else {
+  const bin = join(tmp, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'claude'), `#!${process.execPath}${standin}`, { mode: 0o755 });
+  claudeBin = bin;
+}
 process.env.HOME = home;
-process.env.PATH = `${bin}:${process.env.PATH}`;
+process.env.PATH = `${claudeBin}${delimiter}${process.env.PATH}`;
 const require = createRequire(import.meta.url);
 const { createClaudeRuntime } = require(join(ROOT, 'runtime/agents/claude.cjs'));
 const rt = createClaudeRuntime();

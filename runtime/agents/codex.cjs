@@ -160,6 +160,25 @@ function createCodexRuntime({ log } = {}) {
 
   const runOf = (threadId) => { const id = byThread.get(threadId); return id ? runs.get(id) : undefined; };
 
+  // A finished page turn releases the thread's write lock: the server keeps
+  // one per subscribed thread, and a held lock makes `codex resume` fail
+  // with a thread-store conflict. Order matters — run_end first, then the
+  // unregistration, then unsubscribe, then the idle stop — so a stop never
+  // rewrites a successful turn as run_error. Unsubscribe failures are
+  // logged and swallowed: the turn already succeeded.
+  async function releaseThread(state) {
+    const threadId = state.threadId;
+    if (threadId && byThread.get(threadId) === state.runId) byThread.delete(threadId);
+    if (runs.get(state.runId) === state) runs.delete(state.runId);
+    if (threadId) {
+      try { await send('thread/unsubscribe', { threadId }); } catch (e) { say(`thread/unsubscribe failed for ${threadId}: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+    if (!runs.size && !pending.size && proc) {
+      say('codex app-server has no runs or requests left; stopping it');
+      stopServer('codex app-server released');
+    }
+  }
+
   // ── the server speaks: responses, notifications, and its own requests ──
   function dispatch(msg) {
     lastUse = Date.now();
@@ -400,13 +419,18 @@ function createCodexRuntime({ log } = {}) {
             if (after) { const d = diffSnapshots(before, after); if (d.changed.length || d.added.length || d.removed.length || d.truncated) state.emit({ type: 'fs_changes', ...d }); }
           }
           state.emit({ type: 'run_end', text: state.final ?? state.text, how });
+          // the page has its result: release the thread's write lock now
+          // (run_end above already went out, so a stop here cannot turn a
+          // successful turn into run_error)
+          await releaseThread(state);
         } catch (e) {
           state.emit({ type: 'run_error', message: e instanceof Error ? e.message : String(e) });
           state.emit({ type: 'run_end', text: state.final ?? state.text, how: 'error' });
+          await releaseThread(state).catch(() => {});
         } finally {
           clearInterval(watchdog);
-          if (state.threadId) byThread.delete(state.threadId);
-          runs.delete(runId);
+          if (state.threadId && byThread.get(state.threadId) === state.runId) byThread.delete(state.threadId);
+          if (runs.get(runId) === state) runs.delete(runId);
         }
       })();
       return runId;
