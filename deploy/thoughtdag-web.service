@@ -11,7 +11,7 @@ Environment="PATH=/home/schaepher/.local/bin:/home/schaepher/bin:/usr/local/sbin
 Environment="HOST=127.0.0.1"
 Environment="PORT=13090"
 Environment="SERVE_DIST=/home/schaepher/Codes/thoughtdag/dist"
-Environment="THOUGHTDAG_TRUSTED_HOSTS=thoughtdag.cxigua.top"
+Environment="THOUGHTDAG_TRUSTED_HOSTS=dag.cxigua.top"
 ExecStart=/home/schaepher/.local/bin/node server.mjs
 Restart=on-failure
 RestartSec=5

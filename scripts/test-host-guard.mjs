@@ -47,13 +47,13 @@ async function startServer(trustedHosts) {
 let s = await startServer('');
 try {
   for (const host of [`127.0.0.1:${s.port}`, `localhost:${s.port}`, `[::1]:${s.port}`, 'localhost']) assert.equal(await s.get(host), 200, host);
-  for (const host of [`attacker.example:${s.port}`, 'attacker.example', `127.0.0.1.attacker.example:${s.port}`, `localhost.attacker.example:${s.port}`, 'thoughtdag.cxigua.top']) assert.equal(await s.get(host), 403, host);
+  for (const host of [`attacker.example:${s.port}`, 'attacker.example', `127.0.0.1.attacker.example:${s.port}`, `localhost.attacker.example:${s.port}`, 'dag.cxigua.top']) assert.equal(await s.get(host), 403, host);
   console.log('host guard: local names let in, other names (including an unconfigured proxy host) turned away');
 } finally { await s.stop(); }
 
-s = await startServer('thoughtdag.cxigua.top');
+s = await startServer('dag.cxigua.top');
 try {
-  for (const host of ['thoughtdag.cxigua.top', 'thoughtdag.cxigua.top:443', 'THOUGHTDAG.CXIGUA.TOP:443']) assert.equal(await s.get(host), 200, host);
-  for (const host of ['thoughtdag.cxigua.top.attacker.example', 'attacker.example', 'thoughtdag.cxigua.top:443.attacker.example']) assert.equal(await s.get(host), 403, host);
+  for (const host of ['dag.cxigua.top', 'dag.cxigua.top:443', 'DAG.CXIGUA.TOP:443']) assert.equal(await s.get(host), 200, host);
+  for (const host of ['dag.cxigua.top.attacker.example', 'attacker.example', 'dag.cxigua.top:443.attacker.example']) assert.equal(await s.get(host), 403, host);
   console.log('host guard: a configured reverse-proxy host (with or without a port) is let in; lookalikes stay out');
 } finally { await s.stop(); }

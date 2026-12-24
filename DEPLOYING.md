@@ -52,7 +52,7 @@ localhost name or an explicitly trusted one. When a reverse proxy forwards a
 public name (TLS / forward auth in front), list that name:
 
 ```bash
-SERVE_DIST="$PWD/dist" THOUGHTDAG_TRUSTED_HOSTS=thoughtdag.cxigua.top npm run server
+SERVE_DIST="$PWD/dist" THOUGHTDAG_TRUSTED_HOSTS=dag.cxigua.top npm run server
 ```
 
 `THOUGHTDAG_TRUSTED_HOSTS` is a comma-separated allowlist, no wildcards. The
