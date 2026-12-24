@@ -832,12 +832,20 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
               <div className="flex flex-col gap-1.5">
                 {data.pendingApprovals.map((req) => <ApprovalCard key={req.id} nodeId={id} request={req} compact />)}
               </div>
-            ) : data.agentTrace && data.agentTrace.length > 0 && (!data.response || data.restreaming) ? (
-              // An agent's steps and, between them, the model's thinking: the
-              // trace alone reads as a tool log; the thinking says what it is
-              // for. Live tail only — the whole text opens on the finished node.
+            ) : ((data.agentTrace && data.agentTrace.length > 0) || data.processText) && (!data.response || data.restreaming) ? (
+              // An agent's process narration and steps, with the model's thinking
+              // between them. Live only — the whole record lives in the panel's
+              // Process card after the turn.
               <div className="flex flex-col gap-1.5">
-                <AgentTrace entries={data.agentTrace} compact />
+                {data.processText && (
+                  <div className="px-3 py-2 bg-wash/70 rounded-xl max-h-[140px] overflow-hidden nowheel nopan" data-node-process-live>
+                    <div className="text-2xs text-ink-faint mb-0.5">{t('panel.process')}</div>
+                    <div className="markdown-body text-xs text-ink leading-relaxed max-h-[110px] overflow-hidden">
+                      <Markdown>{data.processText}</Markdown>
+                    </div>
+                  </div>
+                )}
+                {data.agentTrace && data.agentTrace.length > 0 && <AgentTrace entries={data.agentTrace} compact />}
                 {data.reasoning && (
                   <div className="px-3 py-2 bg-wash/70 rounded-xl max-h-[96px] overflow-hidden flex flex-col justify-end" data-node-reasoning-live>
                     <div className="text-2xs text-ink-faint mb-0.5">💭 {t('node.reasoningLive')}</div>
@@ -853,6 +861,14 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
               // (the answer has not started), the thinking that led to the
               // tool stays visible beneath it.
               <div className="flex flex-col gap-1.5">
+                {data.processText && (
+                  <div className="px-3 py-2 bg-wash/70 rounded-xl max-h-[140px] overflow-hidden nowheel nopan" data-node-process-live>
+                    <div className="text-2xs text-ink-faint mb-0.5">{t('panel.process')}</div>
+                    <div className="markdown-body text-xs text-ink leading-relaxed max-h-[110px] overflow-hidden">
+                      <Markdown>{data.processText}</Markdown>
+                    </div>
+                  </div>
+                )}
                 <div className="text-sm text-ink-muted leading-relaxed px-3 py-2.5 bg-surface rounded-xl max-h-[180px] overflow-hidden flex flex-col justify-end whitespace-pre-wrap break-words">
                   {data.response.length > 400 ? '…' + data.response.slice(-400) : data.response}
                   <span className="inline-block w-2 h-4 bg-accent animate-pulse rounded-sm" />
