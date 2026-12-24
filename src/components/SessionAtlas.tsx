@@ -162,6 +162,7 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
   const [tab, setTab] = useState<'sessions' | 'memory'>(initialTab ?? 'sessions');
   const canRecall = !!whyBridge();
   const projects = useProjects((s) => s.projects);
+  const activeProjectId = useProjects((s) => s.activeId);
   const activeSessionId = useProjects((s) => s.projects.find((p) => p.id === s.activeId)?.sourceSession?.sessionId);
   const isDesktop = !!window.desktopSessions;
   const [cards, setCards] = useState<SessionCard[] | null>(null);
@@ -273,6 +274,11 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
     () => [...projects].filter((p) => !p.archived).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6),
     [projects],
   );
+  const recentOptions = useMemo(() => {
+    const active = projects.find((p) => p.id === activeProjectId && !p.archived);
+    if (active && !recentProjects.some((p) => p.id === active.id)) return [active, ...recentProjects];
+    return recentProjects;
+  }, [projects, activeProjectId, recentProjects]);
   const changedNew = [...changes.values()].filter((c) => c.kind === 'new').length;
   const changedUpdated = [...changes.values()].filter((c) => c.kind === 'updated').length;
 
@@ -603,61 +609,53 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
           {/* right: the selected group's sessions, or native canvases */}
           <div className="flex-1 overflow-y-auto p-4 max-md:p-3">
             {isMobile && (
-              <div className="mb-3 space-y-2" data-atlas-mobile-nav>
-                <div className="flex items-center gap-1.5 overflow-x-auto tdag-noscrollbar pb-0.5">
-                  <span className="shrink-0 text-2xs uppercase tracking-wide text-ink-faint mr-1">{t('atlas.folders')}</span>
-                  <button
-                    onClick={() => setSelected('canvases')}
-                    data-atlas-canvases
-                    className={`shrink-0 inline-flex items-center gap-1.5 h-10 px-3 rounded-full border text-xs transition-colors ${selected === 'canvases' ? 'border-accent/40 bg-accent/5 text-accent font-medium' : 'border-line text-ink-muted bg-card'}`}
+              <div className={`mb-3 grid gap-2 ${recentOptions.length > 0 ? 'grid-cols-2' : 'grid-cols-1'}`} data-atlas-mobile-nav>
+                <label className="min-w-0">
+                  <span className="block text-2xs uppercase tracking-wide text-ink-faint mb-1">{t('atlas.folders')}</span>
+                  <select
+                    data-atlas-folder-select
+                    value={selected === 'canvases' ? 'canvases' : activeGroup ? (activeGroup.cwd ?? '') : '__none'}
+                    onChange={(e) => setSelected(e.target.value)}
+                    className="w-full min-w-0 h-10 rounded-lg border border-line bg-card px-2.5 text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent/40"
                   >
-                    <Inbox size={13} strokeWidth={1.75} />
-                    <span>{t('atlas.myCanvases')}</span>
-                    <span className="text-2xs text-ink-faint">{projects.length}</span>
-                  </button>
-                  {groups.map((g) => {
-                    const key = g.cwd ?? '';
-                    const isActive = selected !== 'canvases' && activeGroup === g;
-                    const n = g.cards.filter((c) => changes.has(changeKeyOf(c))).length;
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => setSelected(key)}
-                        data-atlas-folder={g.name || 'unfiled'}
-                        title={g.cwd ?? t('atlas.unfiled')}
-                        className={`shrink-0 inline-flex items-center gap-1.5 h-10 px-3 rounded-full border text-xs transition-colors max-w-[220px] ${isActive ? 'border-accent/40 bg-accent/5 text-accent font-medium' : 'border-line text-ink-muted bg-card'}`}
-                      >
-                        {isActive ? <FolderOpen size={13} strokeWidth={1.75} className="shrink-0" /> : <Folder size={13} strokeWidth={1.75} className="shrink-0 text-ink-faint" />}
-                        <span className="truncate">{g.name || t('atlas.unfiled')}</span>
-                        {n > 0 && <span className="text-2xs text-accent shrink-0">+{n}</span>}
-                        <span className="text-2xs text-ink-faint shrink-0">{g.cards.length}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {recentProjects.length > 0 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto tdag-noscrollbar pb-0.5">
-                    <span className="shrink-0 text-2xs uppercase tracking-wide text-ink-faint mr-1">{t('atlas.recent')}</span>
-                    {recentProjects.map((p) => (
-                      <button
-                        key={p.id}
-                        onClick={() => { onClose(); void switchProject(p.id).then(onSwitched); }}
-                        data-atlas-recent={p.id}
-                        className="shrink-0 inline-flex items-center gap-1.5 h-10 px-3 rounded-full border border-line bg-card text-xs text-ink-muted transition-colors max-w-[220px]"
-                      >
-                        {p.sourceSession?.sessionId
-                          ? <span className="text-2xs font-mono border border-line rounded px-1 shrink-0 text-ink-faint">{p.sourceSession.runner}</span>
-                          : <Inbox size={13} strokeWidth={1.75} className="shrink-0 text-ink-faint" />}
-                        <span className="truncate">{p.name}</span>
-                      </button>
-                    ))}
-                  </div>
+                    {!activeGroup && selected !== 'canvases' && (
+                      <option value="__none" disabled>{t('atlas.folders')}</option>
+                    )}
+                    <option value="canvases">{t('atlas.myCanvases')} · {projects.length}</option>
+                    {groups.map((g) => {
+                      const key = g.cwd ?? '';
+                      const n = g.cards.filter((c) => changes.has(changeKeyOf(c))).length;
+                      return (
+                        <option key={key} value={key}>
+                          {g.name || t('atlas.unfiled')} · {g.cards.length}{n > 0 ? ` (+${n})` : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+                {recentOptions.length > 0 && (
+                  <label className="min-w-0">
+                    <span className="block text-2xs uppercase tracking-wide text-ink-faint mb-1">{t('atlas.recent')}</span>
+                    <select
+                      data-atlas-recent-select
+                      value={activeProjectId && recentOptions.some((p) => p.id === activeProjectId) ? activeProjectId : recentOptions[0]?.id ?? ''}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        if (!id || id === activeProjectId) return;
+                        onClose();
+                        void switchProject(id).then(onSwitched);
+                      }}
+                      className="w-full min-w-0 h-10 rounded-lg border border-line bg-card px-2.5 text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent/40"
+                    >
+                      {recentOptions.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </label>
                 )}
               </div>
             )}
             {canRecall && query.trim().length >= 2 && <RecallResults phrase={query} onOpened={() => { onClose(); onSwitched(); }} />}
             {selected === 'canvases' ? (
-              <div className="space-y-1.5">
+              <div data-atlas-canvas-list className="space-y-1.5">
                 {projects.filter((p) => !p.archived).sort((a, b) => b.updatedAt - a.updatedAt).map((p) => (
                   <div key={p.id} className="group flex items-center flex-wrap gap-2 border border-line rounded-xl px-4 py-3 hover:bg-wash transition-colors cursor-pointer"
                     onClick={() => { onClose(); void switchProject(p.id).then(onSwitched); }}>

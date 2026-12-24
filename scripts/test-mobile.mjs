@@ -103,7 +103,22 @@ async function phoneFlow(width, height) {
   const atlasTitle = await page.locator('[data-atlas-title]').boundingBox();
   check(`[${tag}] Agent atlas title gets the full header width`, atlasCard && atlasTitle && atlasTitle.width >= atlasCard.width * 0.65, JSON.stringify(bounds(atlasTitle)));
   check(`[${tag}] Agent atlas drops the desktop side rail`, await page.locator('[data-atlas-side]').count() === 0);
-  check(`[${tag}] Agent atlas shows the mobile folder rail`, await page.locator('[data-atlas-mobile-nav]').isVisible());
+  check(`[${tag}] Agent atlas shows the mobile folder controls`, await page.locator('[data-atlas-mobile-nav]').isVisible());
+  const folderSelect = page.locator('[data-atlas-folder-select]');
+  const recentSelect = page.locator('[data-atlas-recent-select]');
+  const folderSelectBox = await folderSelect.boundingBox();
+  const recentSelectBox = await recentSelect.boundingBox();
+  check(`[${tag}] Agent atlas uses folder and recent dropdowns`, await folderSelect.isVisible() && await recentSelect.isVisible(), JSON.stringify({ folder: bounds(folderSelectBox), recent: bounds(recentSelectBox) }));
+  check(`[${tag}] atlas dropdowns are touch sized and fit the card`, folderSelectBox && recentSelectBox && folderSelectBox.height >= 40 && recentSelectBox.height >= 40 && folderSelectBox.x >= 0 && recentSelectBox.x + recentSelectBox.width <= width + 1, JSON.stringify({ folder: bounds(folderSelectBox), recent: bounds(recentSelectBox) }));
+  if (await page.locator('[data-atlas-session]').count()) {
+    const groupValue = await folderSelect.inputValue();
+    await folderSelect.selectOption('canvases');
+    await page.waitForTimeout(250);
+    check(`[${tag}] folder dropdown switches to My canvases`, await page.locator('[data-atlas-canvas-list]').isVisible());
+    await folderSelect.selectOption(groupValue);
+    await page.waitForTimeout(250);
+    check(`[${tag}] folder dropdown switches back to a session folder`, await page.locator('[data-atlas-session]').count() > 0);
+  }
   if (await page.locator('[data-atlas-session]').count()) {
     const sessionGeom = await page.evaluate(() => {
       const card = document.querySelector('[data-atlas-session]');
