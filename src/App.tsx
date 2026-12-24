@@ -16,7 +16,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import 'highlight.js/styles/github.css';
-import { ArrowRight, BookOpen, Bot, Brain, CircleHelp, Download, Drama, Eye, FileText, FolderSync, Frame, GitBranch, Hand, Highlighter, History as HistoryIcon, ImageDown, KeyRound, LayoutGrid, ListRestart, Loader2, MessageCircleQuestion, Minimize2, MoreHorizontal, Paperclip, Redo2, Rewind, Scissors, Search, Share2, SquareTerminal, Star, Stethoscope, StickyNote, Trash2, Undo2, Workflow, X } from 'lucide-react';
+import { ArrowRight, BookOpen, Bot, Brain, CircleHelp, Download, Drama, Eye, FileText, FolderSync, Frame, GitBranch, Hand, Highlighter, History as HistoryIcon, ImageDown, KeyRound, Layers, LayoutGrid, ListRestart, Loader2, MessageCircleQuestion, Minimize2, MoreHorizontal, Paperclip, Redo2, Rewind, Scissors, Search, Share2, SquareTerminal, Star, Stethoscope, StickyNote, Trash2, Undo2, Workflow, X } from 'lucide-react';
 import './index.css';
 import ThoughtNode from './components/ThoughtNode';
 import ParadigmNode from './components/ParadigmNode';
@@ -94,6 +94,7 @@ import { useModels } from './lib/use-models';
 import { useZoomTier } from './lib/use-map-mode';
 import { TimelineBar } from './components/ui/TimelineBar';
 import TimelineOverviewModal from './components/ui/TimelineOverviewModal';
+import TurnGroupsPanel from './components/TurnGroupsPanel';
 import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
 
 // One node type key, three renderers: content nodes (notes / files) render
@@ -1964,6 +1965,16 @@ function Canvas() {
                   ))}
                 </div>
               </div>
+              {hasNodes && (
+                <button
+                  onClick={() => { setMoreOpen(false); useUiStore.getState().setTurnGroupsOpen(true); }}
+                  className="w-full text-left px-3 py-2 text-xs text-ink hover:bg-wash transition-colors flex items-center gap-2.5"
+                  title={t('tg.title')}
+                  data-menu-turn-groups
+                >
+                  <Layers size={14} strokeWidth={1.75} className="text-ink-faint shrink-0" /> {t('toolbar.menuTurnGroups')}
+                </button>
+              )}
               <div className="border-t border-line/60 my-1" />
               <button
                 onClick={() => { setMoreOpen(false); useUiStore.getState().setMemoryManagerOpen(true); }}
@@ -2064,6 +2075,13 @@ function Canvas() {
         <NodeContextMenu x={nodeMenu.x} y={nodeMenu.y} nodeId={nodeMenu.nodeId} onClose={() => setNodeMenu(null)} />
       )}
       <MaterialsOverviewModal onLocate={(nid) => {
+        const n = useStore.getState().nodes.find((x) => x.id === nid);
+        if (n) {
+          setSelectedNodeId(nid);
+          centerNode(n, { zoom: 1 });
+        }
+      }} />
+      <TurnGroupsPanel onLocate={(nid) => {
         const n = useStore.getState().nodes.find((x) => x.id === nid);
         if (n) {
           setSelectedNodeId(nid);

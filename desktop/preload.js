@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('desktopSessions', {
   commandsRemove: (runner) => ipcRenderer.invoke('commands:remove', runner),
   codexThreads: () => ipcRenderer.invoke('codex:threads'),
   codexThreadRead: (threadId) => ipcRenderer.invoke('codex:thread-read', threadId),
+  codexThreadFork: (threadId, lastTurnId) => ipcRenderer.invoke('codex:thread-fork', threadId, lastTurnId),
   pendingDeepLink: () => ipcRenderer.invoke('sessions:pending-deeplink'),
 });
 

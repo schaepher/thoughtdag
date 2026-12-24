@@ -60,6 +60,9 @@ interface DesktopSessionsBridge {
     updatedAt: string | null; cwd: string | null; path: string | null;
   }[] | null>;
   codexThreadRead?: (threadId: string) => Promise<unknown | null>;
+  /** Native boundary-exact fork: (threadId, lastTurnId) -> new thread. Only
+      a resolved native turn boundary is accepted, never a group id. */
+  codexThreadFork?: (threadId: string, lastTurnId: string) => Promise<{ threadId?: string; path?: string | null; forkedFromId?: string; error?: string } | null>;
   /** thoughtdag:// deep links: push while running, pull once at startup. */
   onDeepLink?: (cb: (url: string) => void) => void;
   pendingDeepLink?: () => Promise<string | null>;

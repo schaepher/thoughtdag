@@ -325,6 +325,20 @@ function createCodexRuntime({ log } = {}) {
       return result?.thread ?? null;
     },
 
+    // Boundary-exact native fork (protocol/adapters/codex/SPIKE.md: thread/fork
+    // with lastTurnId is live-verified; in-progress boundaries are rejected).
+    // Returns the new thread, never a copied prefix listing: the fork's own
+    // thread id is what the caller records as the target session.
+    async forkThread(threadId, lastTurnId) {
+      if (typeof threadId !== 'string' || !/^[A-Za-z0-9-]{8,}$/.test(threadId)) throw new Error('invalid thread id');
+      if (typeof lastTurnId !== 'string' || !lastTurnId) throw new Error('a fork needs a turn boundary');
+      await ensureServer();
+      const result = await send('thread/fork', { threadId, lastTurnId }, THREAD_QUERY_MS);
+      const thread = result?.thread ?? null;
+      if (!thread?.id) throw new Error('thread/fork returned no thread id');
+      return { id: thread.id, path: thread.path ?? null, forkedFromId: thread.forkedFromId ?? threadId };
+    },
+
     async models() {
       const b = await bin();
       if (!b) return { installed: false, models: [], default: null, searched: await searched() };

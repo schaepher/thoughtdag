@@ -164,6 +164,9 @@ interface UiState {
   setMaterialsOverviewOpen: (open: boolean) => void;
   timelineOverviewOpen: boolean;
   setTimelineOverviewOpen: (open: boolean) => void;
+  /** Turn Group panel: the session's groups (L0/L1/L2 progressive view). */
+  turnGroupsOpen: boolean;
+  setTurnGroupsOpen: (open: boolean) => void;
   setMemoryManagerOpen: (open: boolean) => void;
   /** Browser-side API key dialog (the .env-free path in). */
   apiKeyModalOpen: boolean;
@@ -367,6 +370,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   setMaterialsOverviewOpen: (open) => set({ materialsOverviewOpen: open }),
   timelineOverviewOpen: false,
   setTimelineOverviewOpen: (open) => set({ timelineOverviewOpen: open }),
+  turnGroupsOpen: false,
+  setTurnGroupsOpen: (open) => set({ turnGroupsOpen: open }),
   setMemoryManagerOpen: (open) => set({ memoryManagerOpen: open }),
   releaseNotesOpen: false,
   setReleaseNotesOpen: (open) => set({ releaseNotesOpen: open }),
