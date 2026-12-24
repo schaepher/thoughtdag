@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -13,6 +13,7 @@ function fixture(t, { rejectFirstInitialize = false, serveRuns = false } = {}) {
   const root = realpathSync(tmpdir());
   const prefix = realpathSync(mkdtempSync(join(root, 'thoughtdag codex atlas ')));
   const starts = join(prefix, 'starts');
+  const forksLog = join(prefix, 'forks.json');
   const work = join(prefix, 'work');
   mkdirSync(work, { recursive: true });
   const oldPath = process.env.PATH;
@@ -43,6 +44,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const readline = require('node:readline');
 const starts = ${JSON.stringify(starts)};
+const forksLog = ${JSON.stringify(forksLog)};
 const thread = ${JSON.stringify(thread)};
 const serveRuns = ${serveRuns};
 const rejectInitialize = ${rejectFirstInitialize} && !fs.existsSync(starts);
@@ -73,6 +75,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     runThread.id = 'run-thread-' + (fs.readFileSync(starts, 'utf8').trim().split('\\n').length);
     runThread.path = starts + '.' + runThread.id + '.jsonl';
     reply({ result: { thread: { id: runThread.id, path: runThread.path } } });
+  } else if (serveRuns && method === 'thread/fork') {
+    fs.writeFileSync(forksLog, JSON.stringify(params));
+    runThread.id = 'forked-thread';
+    runThread.path = starts + '.forked.jsonl';
+    reply({ result: { thread: { id: runThread.id, path: runThread.path } } });
   } else if (serveRuns && method === 'thread/resume') {
     reply({ result: { thread: { id: params.threadId, path: starts + '.' + params.threadId + '.jsonl' } } });
   } else if (serveRuns && method === 'turn/start') {
@@ -91,7 +98,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 `, { mode: 0o755 });
   delete require.cache[runtimePath];
   runtime = require(runtimePath).createCodexRuntime();
-  return { runtime, work, started: () => readFileSync(starts, 'utf8').trim().split('\n').length };
+  return { runtime, work, started: () => readFileSync(starts, 'utf8').trim().split('\n').length, forks: () => (existsSync(forksLog) ? JSON.parse(readFileSync(forksLog, 'utf8')) : null) };
 }
 
 test('concurrent Atlas and model requests share one initialized Codex server', { timeout: 15000 }, async (t) => {
@@ -156,4 +163,20 @@ test('a refused unsubscribe does not turn the successful turn into run_error', {
   const again = await eventsOf(runtime, { cwd: work, prompt: 'q2' });
   assert.ok(again.some((e) => e.type === 'run_end' && e.how === 'end'));
   assert.equal(started(), 2);
+});
+
+// A fork names its boundary: thread/fork must carry the lastTurnId the
+// canvas picked (the parent node's last item id), so the fork keeps that
+// turn and everything before it and none of the later ones.
+test('a forked page turn passes the named lastTurnId to thread/fork', { timeout: 20000 }, async (t) => {
+  const { runtime, work, forks } = fixture(t, { serveRuns: true });
+  const sessionPath = join(work, 'sessions', '2026', '12', '24', 'rollout-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.jsonl');
+  const events = await eventsOf(runtime, { cwd: work, prompt: 'q', sessionPath, forkEntryId: 'item_7' });
+  assert.ok(events.some((e) => e.type === 'session' && e.sessionId === 'forked-thread'));
+  assert.ok(events.some((e) => e.type === 'run_end' && e.how === 'end'));
+  assert.ok(!events.some((e) => e.type === 'run_error'));
+  const fork = forks();
+  assert.ok(fork, 'thread/fork was called');
+  assert.equal(fork.threadId, 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
+  assert.equal(fork.lastTurnId, 'item_7');
 });

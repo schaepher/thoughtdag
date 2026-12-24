@@ -120,7 +120,7 @@ r = await asked(['X'], CX, {
   ],
   extraEdges: [edge('D', 'X'), edge('X', 'Y')],
 });
-ok('a successor already carries a newer turn of that session: a fresh session', fresh(r), show(r));
+ok('a successor already carries a newer turn of that session: a fork at the parent', r?.continue === true && r.forkEntryId === 'x-1' && r.sessionPath === CXF, show(r));
 r = await asked(['X'], CX, {
   extraNodes: [{ id: 'X', data: { question: 'x', response: 'x', agentSession: { runtime: 'codex', sessionId: CXS, sessionFile: null, cwd: CWD, continued: true }, importSource: { runner: 'codex', sessionId: CXS, itemIds: ['x-u', 'x-1'], cwd: CWD } } }],
   extraEdges: [edge('D', 'X')],
@@ -138,6 +138,54 @@ r = await asked(['X'], CX, {
   extraEdges: [edge('D', 'X')],
 });
 ok('the parent ran in another directory: a fresh session in the canvas\'s own', fresh(r), show(r));
+
+// ── a non-leaf parent branches at its own turn ──
+// A question off a parent that already has other structural children
+// forks the parent's session at the parent's last item id (inclusive:
+// that turn and everything before it), instead of continuing the session
+// the sibling line may already own.
+r = await asked(['X'], CX, {
+  extraNodes: [
+    { id: 'X', data: { question: 'x', response: 'x', agentSession: { runtime: 'codex', sessionId: CXS, sessionFile: CXF, cwd: CWD, continued: true }, importSource: { runner: 'codex', sessionId: CXS, itemIds: ['x-u', 'x-1', 'x-2'], cwd: CWD } } },
+    { id: 'Z', data: { question: 'z', response: 'z' } },
+  ],
+  extraEdges: [edge('D', 'X'), edge('X', 'Z')],
+});
+ok('a parent with another structural child: branches at its last item', r?.continue === true && r.forkEntryId === 'x-2' && r.sessionPath === CXF && r.cwd === CWD, show(r));
+r = await asked(['X'], CX, {
+  extraNodes: [
+    { id: 'X', data: { question: 'x', response: 'x', agentSession: { runtime: 'codex', sessionId: CXS, sessionFile: CXF, cwd: CWD, continued: true }, importSource: { runner: 'codex', sessionId: CXS, itemIds: ['x-u', 'x-1'], cwd: CWD } } },
+    { id: 'Z', data: { question: 'z', response: 'z' } },
+  ],
+  extraEdges: [edge('D', 'X'), { id: 'XZ-ref', source: 'X', target: 'Z', data: { isCrossLink: true } }],
+});
+ok('only a cross-reference child: the leaf continuation stands', r?.continue === true && !r.forkEntryId && r.sessionPath === CXF, show(r));
+r = await asked(['X'], CX, {
+  extraNodes: [
+    { id: 'X', data: { question: 'x', response: 'x', agentSession: { runtime: 'codex', sessionId: CXS, sessionFile: null, cwd: CWD, continued: true }, importSource: { runner: 'codex', sessionId: CXS, itemIds: ['x-u', 'x-1'], cwd: CWD } } },
+    { id: 'Z', data: { question: 'z', response: 'z' } },
+  ],
+  extraEdges: [edge('D', 'X'), edge('X', 'Z')],
+  sessionFiles: [],
+});
+ok('a non-leaf parent with no session file: a fresh session', fresh(r), show(r));
+r = await asked(['X'], CX, {
+  extraNodes: [
+    { id: 'X', data: { question: 'x', response: 'x', agentSession: { runtime: 'codex', sessionId: CXS, sessionFile: CXF, cwd: CWD, continued: true }, importSource: { runner: 'codex', sessionId: CXS, itemIds: [], cwd: CWD } } },
+    { id: 'Z', data: { question: 'z', response: 'z' } },
+  ],
+  extraEdges: [edge('D', 'X'), edge('X', 'Z')],
+});
+ok('a non-leaf parent without item ids: no fork boundary, the leaf rules apply', r?.continue === true && !r.forkEntryId, show(r));
+r = await asked(['X'], CX, {
+  extraNodes: [
+    { id: 'X', data: { question: 'x', response: 'x', importSource: { runner: 'codex', sessionId: CXS, itemIds: ['x-u', 'x-1'], cwd: CWD } } },
+    { id: 'Z', data: { question: 'z', response: 'z' } },
+  ],
+  extraEdges: [edge('D', 'X'), edge('X', 'Z')],
+  sessionFiles: [`codex-sessions/2026/12/24/rollout-${CXS}.jsonl`],
+});
+ok('an imported (not page-generated) non-leaf parent: branches too', r?.continue === true && r.forkEntryId === 'x-1' && r.sessionPath === CXF, show(r));
 
 // ── 2. the runtime against a stand-in claude ──
 // Windows resolves a `.cmd` through the npm shim layout (where.cjs's

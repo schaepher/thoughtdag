@@ -399,7 +399,10 @@ function createCodexRuntime({ log } = {}) {
           const model = (req.model && typeof req.model === 'object' && req.model.id ? req.model.id : null) ?? await defaultModelId();
           let thread;
           const resumeId = req.sessionPath ? threadIdOf(req.sessionPath) : null;
-          if (req.forkEntryId && resumeId) thread = (await send('thread/fork', { threadId: resumeId, cwd, ...policy, ...(model ? { model } : {}) })).thread;
+          // thread/fork's lastTurnId is inclusive: the named turn and
+          // everything before it stay, the later ones go — the boundary the
+          // canvas picked (the parent node's last item id)
+          if (req.forkEntryId && resumeId) thread = (await send('thread/fork', { threadId: resumeId, lastTurnId: String(req.forkEntryId), cwd, ...policy, ...(model ? { model } : {}) })).thread;
           else if (resumeId) thread = (await send('thread/resume', { threadId: resumeId, cwd, ...policy, ...(model ? { model } : {}) })).thread;
           else thread = (await send('thread/start', { cwd, ...policy, ...(model ? { model } : {}) })).thread;
           state.threadId = thread.id;
