@@ -1,8 +1,10 @@
-import { Copy, FolderOpen, SquareTerminal, Pin } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, Copy, FolderOpen, Loader2, Pencil, SquareTerminal, Pin, X } from 'lucide-react';
 import { useT } from '../../i18n';
 import { useProjects, setProjectAgentCwd } from '../../store/projects';
 import { toast } from '../../lib/ui-store';
 import { copyText } from '../../lib/export';
+import { isImeComposing } from '../../utils';
 import type { ThoughtData } from '../../types';
 
 // Where an agent turn ran, kept in view: the runtime, the working directory,
@@ -25,6 +27,52 @@ export default function AgentSessionLine({ data }: { data: ThoughtData }) {
   const isOwnWorkspace = !chosen && !!activeId && !!cwd && cwd.endsWith(`/workspaces/${activeId}`);
   const canPin = !!window.desktopAgents && !!activeId && chosen !== cwd && !isOwnWorkspace;
   const short = cwd ? cwd.split('/').filter(Boolean).slice(-2).join('/') : '';
+  const isCodex = runner === 'codex' && !!sessionId;
+  const [title, setTitle] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [savingTitle, setSavingTitle] = useState(false);
+
+  // The title lives in Codex's thread store (not in the rollout file), so it
+  // is read from the app-server and written back there: a later `codex
+  // resume` reads the very same name.
+  useEffect(() => {
+    let cancelled = false;
+    setTitle(null);
+    setEditingTitle(false);
+    if (!isCodex || !window.desktopSessions?.codexThreads) return;
+    void window.desktopSessions.codexThreads().then((threads) => {
+      if (cancelled) return;
+      const hit = (threads ?? []).find((thread) => thread.sessionId === sessionId);
+      setTitle(hit?.name ?? null);
+    }).catch(() => { /* the title is optional; the session id still shows */ });
+    return () => { cancelled = true; };
+  }, [isCodex, sessionId]);
+
+  const startTitleEdit = () => {
+    setTitleDraft(title ?? '');
+    setEditingTitle(true);
+  };
+  const saveTitle = async () => {
+    const next = titleDraft.trim();
+    if (!next || savingTitle || !sessionId) return;
+    setSavingTitle(true);
+    try {
+      const bridge = window.desktopSessions;
+      if (!bridge?.codexThreadName) throw new Error(t('agent.sessionTitleFailed'));
+      const threads = await bridge.codexThreads?.().catch(() => null);
+      const threadId = threads?.find((thread) => thread.sessionId === sessionId)?.id ?? sessionId;
+      const result = await bridge.codexThreadName(threadId, next);
+      if (!result?.ok) throw new Error(result?.error || t('agent.sessionTitleFailed'));
+      setTitle(result.name ?? next);
+      setEditingTitle(false);
+      toast('success', t('agent.sessionTitleSaved'), 3000);
+    } catch (e) {
+      toast('error', e instanceof Error ? e.message : String(e), 6000);
+    } finally {
+      setSavingTitle(false);
+    }
+  };
 
   return (
     <div className="rounded-xl border border-line bg-card px-3 py-2 text-xs min-w-0" data-agent-session-line>
@@ -57,12 +105,66 @@ export default function AgentSessionLine({ data }: { data: ThoughtData }) {
         )}
       </div>
       {sessionId && (
-        <div className="mt-1.5 pt-1.5 border-t border-line/60 flex items-center gap-1.5 min-w-0" data-agent-session-id>
-          <span className="text-2xs text-ink-faint shrink-0">{t('agent.sessionId')}</span>
-          <code className="font-mono text-ink-muted truncate flex-1 min-w-0" title={sessionId}>{sessionId}</code>
-          <button onClick={() => void copyText(sessionId)} className="text-ink-faint hover:text-accent shrink-0" title={t('agent.copySessionId')} data-agent-session-id-copy>
-            <Copy size={12} strokeWidth={1.75} />
-          </button>
+        <div className="mt-1.5 pt-1.5 border-t border-line/60 space-y-1">
+          {isCodex && (
+            <div className="flex items-center gap-1.5 min-w-0" data-agent-session-title>
+              <span className="text-2xs text-ink-faint shrink-0">{t('agent.sessionTitle')}</span>
+              {editingTitle ? (
+                <>
+                  <input
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') { setEditingTitle(false); return; }
+                      if (e.key === 'Enter' && !isImeComposing(e)) {
+                        e.preventDefault();
+                        void saveTitle();
+                      }
+                    }}
+                    autoFocus
+                    maxLength={200}
+                    placeholder={t('agent.sessionTitlePlaceholder')}
+                    className="flex-1 min-w-0 text-xs text-ink bg-wash border border-accent rounded-md px-2 py-1 focus:outline-none focus:ring-2 focus:ring-accent/20"
+                    data-agent-session-title-input
+                  />
+                  <button onClick={() => { setEditingTitle(false); setTitleDraft(''); }} className="text-ink-faint hover:text-ink shrink-0" title={t('common.cancel')}>
+                    <X size={13} strokeWidth={1.75} />
+                  </button>
+                  <button
+                    onClick={() => void saveTitle()}
+                    disabled={!titleDraft.trim() || savingTitle}
+                    className="text-accent hover:text-accent-strong disabled:opacity-30 shrink-0"
+                    title={t('agent.saveTitle')}
+                    data-agent-session-title-save
+                  >
+                    {savingTitle ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} strokeWidth={2} />}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={`flex-1 min-w-0 truncate ${title ? 'text-ink' : 'text-ink-faint italic'}`}
+                    title={title ?? t('agent.sessionTitlePlaceholder')}
+                    data-agent-session-title-text
+                  >
+                    {title || t('agent.sessionTitleEmpty')}
+                  </span>
+                  {window.desktopSessions?.codexThreadName && (
+                    <button onClick={startTitleEdit} className="text-ink-faint hover:text-accent shrink-0" title={t('agent.editTitle')} data-agent-session-title-edit>
+                      <Pencil size={12} strokeWidth={1.75} />
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+          <div className="flex items-center gap-1.5 min-w-0" data-agent-session-id>
+            <span className="text-2xs text-ink-faint shrink-0">{t('agent.sessionId')}</span>
+            <code className="font-mono text-ink-muted truncate flex-1 min-w-0" title={sessionId}>{sessionId}</code>
+            <button onClick={() => void copyText(sessionId)} className="text-ink-faint hover:text-accent shrink-0" title={t('agent.copySessionId')} data-agent-session-id-copy>
+              <Copy size={12} strokeWidth={1.75} />
+            </button>
+          </div>
         </div>
       )}
     </div>

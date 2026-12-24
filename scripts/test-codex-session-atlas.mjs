@@ -14,6 +14,7 @@ function fixture(t, { rejectFirstInitialize = false, serveRuns = false } = {}) {
   const prefix = realpathSync(mkdtempSync(join(root, 'thoughtdag codex atlas ')));
   const starts = join(prefix, 'starts');
   const forksLog = join(prefix, 'forks.json');
+  const namesLog = join(prefix, 'names.json');
   const work = join(prefix, 'work');
   mkdirSync(work, { recursive: true });
   const oldPath = process.env.PATH;
@@ -45,6 +46,7 @@ const fs = require('node:fs');
 const readline = require('node:readline');
 const starts = ${JSON.stringify(starts)};
 const forksLog = ${JSON.stringify(forksLog)};
+const namesLog = ${JSON.stringify(namesLog)};
 const thread = ${JSON.stringify(thread)};
 const serveRuns = ${serveRuns};
 const rejectInitialize = ${rejectFirstInitialize} && !fs.existsSync(starts);
@@ -69,6 +71,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (method === 'thread/read') {
     assert.deepEqual(params, { threadId: thread.id, includeTurns: true });
     reply({ result: { thread: { ...thread, turns: [] } } });
+  } else if (method === 'thread/name/set') {
+    fs.writeFileSync(namesLog, JSON.stringify(params));
+    reply({ result: {} });
   } else if (method === 'model/list') {
     reply({ result: { data: [{ model: 'test-model', isDefault: true }] } });
   } else if (serveRuns && method === 'thread/start') {
@@ -98,7 +103,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 `, { mode: 0o755 });
   delete require.cache[runtimePath];
   runtime = require(runtimePath).createCodexRuntime();
-  return { runtime, work, started: () => readFileSync(starts, 'utf8').trim().split('\n').length, forks: () => (existsSync(forksLog) ? JSON.parse(readFileSync(forksLog, 'utf8')) : null) };
+  return { runtime, work, started: () => readFileSync(starts, 'utf8').trim().split('\n').length, forks: () => (existsSync(forksLog) ? JSON.parse(readFileSync(forksLog, 'utf8')) : null), names: () => (existsSync(namesLog) ? JSON.parse(readFileSync(namesLog, 'utf8')) : null) };
 }
 
 test('concurrent Atlas and model requests share one initialized Codex server', { timeout: 15000 }, async (t) => {
@@ -115,6 +120,17 @@ test('the next Atlas request starts a fresh server after initialization fails', 
   await assert.rejects(runtime.listThreads(), /initialize failed/);
   assert.deepEqual(await runtime.listThreads(), [thread]);
   assert.equal(started(), 2);
+});
+
+// A node's title editor writes through the app-server's thread store, not
+// into the rollout, so `codex resume` and every later atlas read see it.
+test('a thread name is written through the app-server and an empty name is refused', { timeout: 15000 }, async (t) => {
+  const { runtime, names } = fixture(t);
+  const r = await runtime.setThreadName(thread.id, '  Renamed thread  ');
+  assert.deepEqual(r, { threadId: thread.id, name: 'Renamed thread' });
+  assert.deepEqual(names(), { threadId: thread.id, name: 'Renamed thread' });
+  await assert.rejects(runtime.setThreadName(thread.id, '   '), /cannot be empty/);
+  await assert.rejects(runtime.setThreadName('bad', 'x'), /invalid thread id/);
 });
 
 // ── a page turn releases the thread and the server ──

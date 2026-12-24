@@ -81,6 +81,22 @@ function createAgentsHttp({ workspaceRoot = path.join(os.homedir(), '.thoughtdag
       if (p === '/agents/guard' && method === 'POST') return json(res, 200, { ok: await ops.writeGuard(String(body?.cwd ?? ''), body?.config) }), true;
       if (p === '/agents/materials' && method === 'POST') return json(res, 200, await ops.writeMaterials(String(body?.cwd ?? ''), body?.files)), true;
       if (p === '/agents/open-in-cli' && method === 'POST') return json(res, 200, await terminal.openInTerminal(String(body?.runner ?? ''), body?.cwd ?? null, String(body?.sessionId ?? ''))), true;
+      // Codex thread metadata (the atlas names and the node title editor):
+      // the same app-server read/write the desktop shell exposes.
+      if (p === '/agents/codex/threads' && method === 'GET') {
+        const threads = await runtime('codex').listThreads().catch(() => null);
+        return json(res, 200, { threads }), true;
+      }
+      if (p === '/agents/codex/thread-name' && method === 'POST') {
+        const threadId = String(body?.threadId ?? '');
+        const name = String(body?.name ?? '');
+        try {
+          const result = await runtime('codex').setThreadName(threadId, name);
+          return json(res, 200, { ok: true, threadId: result.threadId, name: result.name }), true;
+        } catch (e) {
+          return json(res, 400, { ok: false, error: e instanceof Error ? e.message : String(e) }), true;
+        }
+      }
       return false;
     } catch (e) {
       json(res, 500, { error: e instanceof Error ? e.message : String(e) });

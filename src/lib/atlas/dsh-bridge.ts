@@ -290,6 +290,23 @@ export function installDshSessionsBridge(apiBase: string): void {
     openTargets: async () => ({ terminals: [], apps: [{ runner: 'dsh', name: 'DeepSeek Harness' }], prefs: { terminal: '' }, canAddCustom: false }),
     setOpenPrefs: async (prefs) => prefs,
     addTerminal: async () => null,
+    // Codex thread metadata over the host's agent runtime: the atlas's real
+    // names and the node title editor (write-through to the thread store).
+    codexThreads: async () => {
+      const r = await json<{ threads: Awaited<ReturnType<NonNullable<Bridge['codexThreads']>>> | null }>('/agents/codex/threads').catch(() => null);
+      return Array.isArray(r?.threads) ? r.threads : null;
+    },
+    codexThreadName: async (threadId, name) => {
+      try {
+        const r = await fetch(api + '/agents/codex/thread-name', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+          body: JSON.stringify({ threadId, name }),
+        });
+        return (await r.json().catch(() => ({ ok: false }))) as Awaited<ReturnType<NonNullable<Bridge['codexThreadName']>>>;
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
+    },
     watchStart: async () => {
       if (!polling) {
         polling = true;

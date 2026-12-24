@@ -885,6 +885,15 @@ ipcMain.handle('codex:thread-read', async (_e, threadId) => {
   if (typeof threadId !== 'string' || !/^[A-Za-z0-9-]{8,}$/.test(threadId)) return null;
   return agentsRuntime('codex').readThread(threadId).catch(() => null);
 });
+ipcMain.handle('codex:thread-name', async (_e, threadId, name) => {
+  if (typeof threadId !== 'string' || !/^[A-Za-z0-9-]{8,}$/.test(threadId)) return { ok: false, error: 'invalid thread id' };
+  try {
+    const result = await agentsRuntime('codex').setThreadName(threadId, String(name ?? ''));
+    return { ok: true, threadId: result.threadId, name: result.name };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+});
 // Native boundary-exact fork: (threadId, lastTurnId) -> the new thread. The
 // renderer never passes a group id here — only a resolved native turn id.
 ipcMain.handle('codex:thread-fork', async (_e, threadId, lastTurnId) => {

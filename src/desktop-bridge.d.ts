@@ -60,6 +60,9 @@ interface DesktopSessionsBridge {
     updatedAt: string | null; cwd: string | null; path: string | null;
   }[] | null>;
   codexThreadRead?: (threadId: string) => Promise<unknown | null>;
+  /** Rename a Codex thread; the app-server persists the name, so a later
+      `codex resume` and the atlas both read the new title. */
+  codexThreadName?: (threadId: string, name: string) => Promise<{ ok: boolean; error?: string; threadId?: string; name?: string }>;
   /** Native boundary-exact fork: (threadId, lastTurnId) -> new thread. Only
       a resolved native turn boundary is accepted, never a group id. */
   codexThreadFork?: (threadId: string, lastTurnId: string) => Promise<{ threadId?: string; path?: string | null; forkedFromId?: string; error?: string } | null>;

@@ -344,6 +344,18 @@ function createCodexRuntime({ log } = {}) {
       return result?.thread ?? null;
     },
 
+    // The thread's display name lives in the app-server's store, not in the
+    // rollout, so `codex resume` and the atlas read it back only after this
+    // write. Empty names are refused: a title is edited, not erased by a slip.
+    async setThreadName(threadId, name) {
+      if (typeof threadId !== 'string' || !/^[A-Za-z0-9-]{8,}$/.test(threadId)) throw new Error('invalid thread id');
+      const title = String(name ?? '').trim();
+      if (!title) throw new Error('a thread name cannot be empty');
+      await ensureServer();
+      await send('thread/name/set', { threadId, name: title }, THREAD_QUERY_MS);
+      return { threadId, name: title };
+    },
+
     // Boundary-exact native fork (protocol/adapters/codex/SPIKE.md: thread/fork
     // with lastTurnId is live-verified; in-progress boundaries are rejected).
     // Returns the new thread, never a copied prefix listing: the fork's own
