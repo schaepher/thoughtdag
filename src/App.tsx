@@ -241,6 +241,7 @@ function Canvas() {
   const materialCount = useStore((s) => s.nodes.reduce((sum, n) =>
     sum + (n.data.attachments?.length ?? 0) + (['note', 'link'].includes(n.data.stepKind ?? '') ? 1 : 0), 0));
   const rfInstance = useRef<ReactFlowInstance<ThoughtNodeType, ThoughtEdge> | null>(null);
+  const activeProjectId = useProjects((s) => s.activeId);
   // Arrival focus, runtime lane: a harvest appends to the LIVE canvas (no
   // remount, so onInit never fires) — consume the one-shot here instead.
   const arrivalFocus = useUiStore((s) => s.arrivalFocusNodeId);
@@ -262,7 +263,7 @@ function Canvas() {
         { zoom, duration: 400 },
       );
     }, 150);
-  }, [arrivalFocus]);
+  }, [arrivalFocus, activeProjectId]);
   // Appearance: lighting swaps the token set, paper swaps the canvas texture
   // (and turns the grid's snapping on). Edge colors resolve per theme.
   const paperTexture = useAppearance((s) => s.paper);
@@ -364,7 +365,22 @@ function Canvas() {
   const afterProjectSwitch = useCallback(() => {
     const state = useStore.getState();
     prevNodeCount.current = state.nodes.length;
-    if (useUiStore.getState().arrivalFocusNodeId) return;
+    const arrivalId = useUiStore.getState().arrivalFocusNodeId;
+    if (arrivalId) {
+      const arrived = state.nodes.find((n) => n.id === arrivalId);
+      if (arrived) {
+        useUiStore.getState().setArrivalFocusNodeId(null);
+        if (!['note', 'file', 'link', 'frame'].includes(arrived.data.stepKind ?? '')) {
+          useStore.getState().setSelectedNodeId(arrived.id);
+          useUiStore.getState().setPanelOpen(true);
+        }
+        window.setTimeout(() => centerNode(arrived, { zoom: 0.9, duration: 350 }), 80);
+        return;
+      }
+      // an arrival id that no longer names a node is stale: let the normal
+      // active/recent choice decide instead of leaving the canvas blank
+      useUiStore.getState().setArrivalFocusNodeId(null);
+    }
     const active = pickActiveNode(state.nodes);
     const project = useProjects.getState();
     const meta = project.projects.find((p) => p.id === project.activeId);
