@@ -25,7 +25,7 @@ execFileSync(join(ROOT, 'node_modules/.bin/esbuild'), [
   `--outfile=${bundle}`, '--define:import.meta.env.VITE_API_BASE=""',
   '--define:import.meta.env.DEV=false',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
-const { autoLayout, placeNewNodes, nodeHeight } = await import(pathToFileURL(bundle).href);
+const { autoLayout, placeNewNodes, nodeHeight, cleanupImportAnnotations } = await import(pathToFileURL(bundle).href);
 const framesBundle = join(tmp, 'frames.mjs');
 execFileSync(join(ROOT, 'node_modules/.bin/esbuild'), [
   join(ROOT, 'src/lib/frames.ts'), '--bundle', '--format=esm', '--platform=node', `--outfile=${framesBundle}`,
@@ -339,6 +339,55 @@ test('the benchmark canvases keep the arrow order', () => {
   }
   assert(checked > 0, 'no benchmark canvases found');
   assert(bad.length === 0, `${bad.length}/${checked} canvases violate: ${bad[0]}`);
+});
+
+test('a tall chain folds into balanced columns; a compaction note only moves the fold near the balanced height', () => {
+  const N = 60;
+  const nodes = Array.from({ length: N }, (_, i) => th(`n${i}`));
+  const edges = Array.from({ length: N - 1 }, (_, i) => ed(`n${i}`, `n${i + 1}`));
+  const laid = autoLayout(nodes, edges);
+  const thoughts = laid.filter((n) => !CONTENT.has(n.data.stepKind));
+  const xs = [...new Set(thoughts.map((n) => n.position.x))];
+  assert(xs.length === 3, `expected 3 balanced columns, got ${xs.length}: ${xs.join(',')}`);
+  const heights = xs.map((x) => {
+    const col = thoughts.filter((n) => n.position.x === x).sort((a, b) => a.position.y - b.position.y);
+    return col.at(-1).position.y + nodeHeight(col.at(-1)) - col[0].position.y;
+  });
+  const spread = Math.max(...heights) - Math.min(...heights);
+  assert(spread < 500, `columns unbalanced: ${heights.map((h) => Math.round(h)).join(', ')}`);
+  const note = (id, target) => ({
+    ...th(id, { stepKind: 'note', importSource: { runner: 'codex', sessionId: 's', itemIds: [] } }),
+    data: { ...th(id, { stepKind: 'note', importSource: { runner: 'codex', sessionId: 's', itemIds: [] } }).data, question: '[Compaction]', importAnnotation: 'compaction' },
+  });
+  const tooEarly = note('note-early', 'n15');
+  const withEarly = autoLayout([...nodes, tooEarly], [...edges, ed('note-early', 'n15', { isCrossLink: true })]);
+  assert(xOf(withEarly, 'n15') === xOf(withEarly, 'n14'), 'an early compaction boundary forced a new column');
+  const nearBalance = note('note-mid', 'n20');
+  const withMid = autoLayout([...nodes, nearBalance], [...edges, ed('note-mid', 'n20', { isCrossLink: true })]);
+  assert(xOf(withMid, 'n20') !== xOf(withMid, 'n19'), 'a compaction boundary near the balanced height did not start a column');
+});
+
+test('legacy compaction notes are re-wired as cross-links, deduplicated and cleaned idempotently', () => {
+  const annotation = (id) => {
+    const base = th(id, { stepKind: 'note', importSource: { runner: 'codex', sessionId: 's', itemIds: [] } });
+    return { ...base, width: 460, data: { ...base.data, question: '[Compaction] same marker', importAnnotation: 'compaction' } };
+  };
+  const nodes = [th('prev'), th('turn'), annotation('note-a'), annotation('note-b')];
+  const edges = [
+    ed('prev', 'turn'),
+    ed('prev', 'note-a'), ed('note-a', 'turn'),
+    ed('prev', 'note-b'), ed('note-b', 'turn'),
+  ];
+  const cleaned = cleanupImportAnnotations(nodes, edges);
+  assert(cleaned.changed, 'legacy wiring was not reported as changed');
+  const notes = cleaned.nodes.filter((n) => n.data.stepKind === 'note');
+  assert(notes.length === 1, `expected one annotation card, got ${notes.length}`);
+  const note = notes[0];
+  assert(cleaned.edges.some((e) => e.source === 'prev' && e.target === 'turn' && !e.data?.isCrossLink), 'the chain was not restored');
+  assert(cleaned.edges.some((e) => e.source === note.id && e.target === 'turn' && e.data?.isCrossLink), 'the annotation edge is not a cross-link');
+  assert(!cleaned.edges.some((e) => e.target === note.id), 'an incoming structural edge still enters the note');
+  const again = cleanupImportAnnotations(cleaned.nodes, cleaned.edges);
+  assert(!again.changed, 'cleanup is not idempotent');
 });
 
 rmSync(tmp, { recursive: true, force: true });

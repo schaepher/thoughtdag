@@ -5,6 +5,7 @@ import { isViewerMode } from '../lib/viewer';
 import type { ThoughtNode } from '../types';
 import type { StoreState, PersistedState } from './types';
 import { buildContext } from './context-builder';
+import { autoLayout, cleanupImportAnnotations } from '../lib/layout';
 import { createHistorySlice } from './slices/history';
 import { createNodeSlice } from './slices/nodes';
 import { createLlmSlice } from './slices/llm';
@@ -64,8 +65,19 @@ export const useStore = create<StoreState>()(persist((...a) => ({
   }),
   merge: (persisted, current) => {
     const p = (persisted ?? { nodes: [], edges: [] }) as PersistedState;
-    const nodes = stripTransient(p.nodes ?? []);
-    const edges = (p.edges ?? []).map((e) => (e.selected ? { ...e, selected: false } : e));
+    let nodes = stripTransient(p.nodes ?? []);
+    let edges = (p.edges ?? []).map((e) => (e.selected ? { ...e, selected: false } : e));
+    // Old canvases wired compaction notes into the chain and could have
+    // duplicate notes. Repair once, then re-seat the cards in their arrow
+    // order; clean canvases are left exactly as the user arranged them.
+    const cleaned = cleanupImportAnnotations(nodes, edges);
+    if (cleaned.changed) {
+      nodes = autoLayout(cleaned.nodes, cleaned.edges);
+      edges = cleaned.edges;
+    } else {
+      nodes = cleaned.nodes;
+      edges = cleaned.edges;
+    }
     return {
       ...current,
       nodes,

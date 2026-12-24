@@ -2,7 +2,7 @@ import type { StateCreator } from 'zustand';
 import type { ThoughtNode, ThoughtEdge } from '../../types';
 import { generateId, countTokens } from '../../utils';
 import { COLORS } from '../../lib/constants';
-import { healLegacyNoteEdges, autoLayout, placeNewNodes, estimateNodeHeight, nodeHeight } from '../../lib/layout';
+import { cleanupImportAnnotations, autoLayout, placeNewNodes, estimateNodeHeight, nodeHeight } from '../../lib/layout';
 import { clearNodesScrollOffsets, clearVersionScrollOffsetsFrom } from '../../lib/scroll-memory';
 import { getDescendantIds, walkUpAncestors } from '../../lib/graph';
 import { referenceBlockContent, upstreamFingerprint, buildContext } from '../context-builder';
@@ -414,11 +414,11 @@ export const createNodeSlice: StateCreator<StoreState, [], [], NodeSlice> = (set
     if (condenseGuard()) return;
     get().pushHistory();
     set((state) => {
-      // one-click relayout also heals legacy mirror wiring (notes once
-      // sat INSIDE the chain) — otherwise no relayout could ever fix
-      // those canvases and the button would look broken
-      const edges = healLegacyNoteEdges(state.nodes, state.edges);
-      return { nodes: autoLayout(state.nodes, edges), edges };
+      // one-click relayout also heals legacy mirror wiring and duplicate
+      // import annotations (notes once sat INSIDE the chain) — otherwise no
+      // relayout could ever fix those canvases and the button would look broken
+      const cleaned = cleanupImportAnnotations(state.nodes, state.edges);
+      return { nodes: autoLayout(cleaned.nodes, cleaned.edges), edges: cleaned.edges };
     });
     get().pushHistory();
   },

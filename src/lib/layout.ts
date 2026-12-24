@@ -78,6 +78,62 @@ export function healLegacyNoteEdges(nodes: ThoughtNode[], edges: ThoughtEdge[]):
   return out;
 }
 
+/** Import annotations (compaction markers) are notes wired as cross-links.
+ *  Old canvases wired them into the chain and could accumulate duplicates on
+ *  every refresh. Heal the wiring, mark the note edges as annotation links,
+ *  and drop duplicate cards by session + text + target. Idempotent: a clean
+ *  graph is returned unchanged, so only a canvas that actually needed a
+ *  repair triggers a one-time relayout on load. */
+export function cleanupImportAnnotations(
+  nodes: ThoughtNode[],
+  edges: ThoughtEdge[],
+): { nodes: ThoughtNode[]; edges: ThoughtEdge[]; changed: boolean } {
+  const notes = nodes.filter((n) => n.data.stepKind === 'note' && !!n.data.importSource);
+  if (notes.length === 0) return { nodes, edges, changed: false };
+  const noteIds = new Set(notes.map((n) => n.id));
+  let changed = false;
+  interface MutableEdge extends ThoughtEdge { data?: NonNullable<ThoughtEdge['data']> }
+  const out: MutableEdge[] = [];
+  const targetOf = new Map<string, string>();
+  for (const edge of edges) {
+    if (noteIds.has(edge.source)) targetOf.set(edge.source, targetOf.get(edge.source) ?? edge.target);
+  }
+  for (const edge of edges) {
+    let next = edge;
+    if (noteIds.has(edge.source)) {
+      if (!edge.data?.isCrossLink) {
+        next = { ...edge, data: { ...(edge.data ?? {}), isCrossLink: true } };
+        changed = true;
+      }
+    }
+    if (noteIds.has(edge.target)) {
+      const target = targetOf.get(edge.target);
+      if (target) {
+        const duplicate = out.some((e) => e.source === edge.source && e.target === target && !!e.data?.isCrossLink === !!edge.data?.isCrossLink);
+        if (!duplicate) {
+          out.push({ ...next, id: edge.id, target });
+          changed = true;
+        } else {
+          changed = true;
+        }
+        continue;
+      }
+    }
+    out.push(next);
+  }
+  const seen = new Set<string>();
+  const removed = new Set<string>();
+  const norm = (q: string) => q.trim().replace(/\s+/g, ' ');
+  for (const note of notes) {
+    const key = `${note.data.importSource?.sessionId ?? ''}\u0000${norm(note.data.question ?? '')}\u0000${targetOf.get(note.id) ?? ''}`;
+    if (seen.has(key)) { removed.add(note.id); changed = true; } else seen.add(key);
+  }
+  if (!changed) return { nodes, edges, changed: false };
+  const nextNodes = removed.size ? nodes.filter((n) => !removed.has(n.id)) : nodes;
+  const nextEdges = out.filter((e) => !removed.has(e.source) && !removed.has(e.target));
+  return { nodes: nextNodes, edges: nextEdges, changed: true };
+}
+
 export function autoLayout(allNodes: ThoughtNode[], allEdges: ThoughtEdge[]): ThoughtNode[] {
   if (allNodes.length === 0) return allNodes;
   // Content nodes (notes / files) are user-arranged material: layout never
@@ -479,9 +535,10 @@ export function autoLayout(allNodes: ThoughtNode[], allEdges: ThoughtEdge[]): Th
   // zoom-to-fit sees a page instead of a hair. Folding only happens when
   // nothing else occupies the space to the right — a canvas with branches
   // or side material keeps its tall single line rather than colliding.
-  // Fold points PREFER chapter boundaries: past 60% of the column budget,
-  // a turn annotated by an importer note (compaction) starts a new column,
-  // so chapters and columns tend to coincide.
+  // Columns are balanced by total height first; a compaction boundary is
+  // only preferred when it lands near that balanced column height. Folding
+  // early at every chapter marker made a short first column and stretched
+  // the wires between the remaining cards.
   const FOLD_HEIGHT = 8000;
   const FOLD_COL_GAP = 180; // folded columns breathe wider than branch columns
   // importer-owned notes (provenance-stamped) annotate turns via an edge;
@@ -508,14 +565,19 @@ export function autoLayout(allNodes: ThoughtNode[], allEdges: ThoughtEdge[]): Th
     if (totalH <= FOLD_HEIGHT) continue;
     const rightOccupied = nodes.some((n) => !chainSet.has(n.id) && positioned.get(n.id)!.x > first.x + NODE_WIDTH / 2);
     if (rightOccupied) continue;
+    const columns = Math.max(1, Math.ceil(totalH / FOLD_HEIGHT));
+    const perColumn = totalH / columns;
     let foldCol = 0;
     let y = first.y;
     for (const id of chain) {
       const h = nodeHeightMap.get(id) || 220;
       const used = y - first.y;
       const mustFold = used + h > FOLD_HEIGHT;
-      const chapterFold = noteTargets.has(id) && used > FOLD_HEIGHT * 0.6;
-      if ((mustFold || chapterFold) && y !== first.y) { foldCol++; y = first.y; }
+      const targetFold = used + h > perColumn;
+      const chapterFold = noteTargets.has(id)
+        && used >= perColumn * 0.8
+        && used <= perColumn * 1.2;
+      if ((mustFold || targetFold || chapterFold) && y !== first.y) { foldCol++; y = first.y; }
       const p = positioned.get(id)!;
       p.x = first.x + foldCol * (NODE_WIDTH + FOLD_COL_GAP);
       p.y = y;
