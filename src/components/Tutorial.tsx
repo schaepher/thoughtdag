@@ -194,20 +194,20 @@ export default function Tutorial() {
       onClick={() => setOpen(false)}
     >
       <div
-        className="bg-card border border-line rounded-2xl shadow-2xl w-[min(980px,94vw)] flex flex-col"
+        className="bg-card border border-line rounded-2xl shadow-2xl w-[min(980px,94vw)] flex flex-col max-md:h-[calc(100dvh-16px)] max-md:max-h-[calc(100dvh-16px)] max-md:overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between px-7 pt-5 pb-1 shrink-0">
+        <div className="flex items-start justify-between px-7 pt-5 pb-1 shrink-0 max-md:px-4 max-md:pt-4">
           <div className="flex items-baseline gap-3 min-w-0">
             <h2 className="text-lg font-semibold text-ink tracking-tight shrink-0">{t('tutorial.title')}</h2>
             <p className="text-xs text-ink-faint truncate">{t('tutorial.subtitle')}</p>
           </div>
-          <button onClick={() => setOpen(false)} className="text-ink-faint hover:text-ink transition-colors mt-1">
+          <button onClick={() => setOpen(false)} className="text-ink-faint hover:text-ink transition-colors mt-1 max-md:w-10 max-md:h-10 flex items-center justify-center">
             <X size={18} strokeWidth={1.75} />
           </button>
         </div>
 
-        <div className="px-7 pt-3 pb-1 min-h-[380px]">
+        <div className="px-7 pt-3 pb-1 min-h-[380px] max-md:px-4 max-md:min-h-0 max-md:flex-1 max-md:overflow-y-auto">
           <p className="text-2xs font-semibold text-accent mb-3 uppercase tracking-wider">{slide.label}</p>
           <div className={`grid gap-4 ${slide.steps.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
             {slide.steps.map((n) => (
@@ -225,11 +225,11 @@ export default function Tutorial() {
         </div>
 
         {/* Pager: arrows + dots; the last page closes */}
-        <div className="px-7 py-4 shrink-0 flex items-center justify-between">
+        <div className="px-7 py-4 shrink-0 flex items-center justify-between max-md:px-4">
           <button
             onClick={() => setPage((p) => Math.max(p - 1, 0))}
             disabled={page === 0}
-            className="w-8 h-8 rounded-lg border border-line text-ink-muted hover:bg-wash transition-colors flex items-center justify-center disabled:opacity-25 disabled:cursor-not-allowed"
+            className="w-8 h-8 max-md:w-11 max-md:h-11 rounded-lg border border-line text-ink-muted hover:bg-wash transition-colors flex items-center justify-center disabled:opacity-25 disabled:cursor-not-allowed"
           >
             <ChevronLeft size={16} strokeWidth={1.75} />
           </button>
@@ -253,14 +253,14 @@ export default function Tutorial() {
           ) : (
             <button
               onClick={() => setPage((p) => p + 1)}
-              className="w-8 h-8 rounded-lg border border-line text-ink-muted hover:bg-wash transition-colors flex items-center justify-center"
+              className="w-8 h-8 max-md:w-11 max-md:h-11 rounded-lg border border-line text-ink-muted hover:bg-wash transition-colors flex items-center justify-center"
             >
               <ChevronRight size={16} strokeWidth={1.75} />
             </button>
           )}
         </div>
 
-        <div className="px-7 py-2.5 border-t border-line/60 shrink-0 flex flex-wrap gap-x-4 gap-y-1 text-2xs text-ink-faint font-mono">
+        <div className="px-7 py-2.5 border-t border-line/60 shrink-0 flex flex-wrap gap-x-4 gap-y-1 text-2xs text-ink-faint font-mono max-md:hidden">
           <span>{t('shortcut.panKeys')} {t('shortcut.pan')}</span>
           <span>{t('shortcut.marqueeKeys')} {t('shortcut.marquee')}</span>
           <span>{'\u2318'}F {t('shortcut.search')}</span>

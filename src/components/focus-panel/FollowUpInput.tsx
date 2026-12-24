@@ -13,6 +13,7 @@ import { countTokens } from '../../utils';
 import { useT, fmt } from '../../i18n';
 import MentionSurface from '../ui/NodeMention';
 import { useMentions } from '../../lib/mentions';
+import { useIsMobile } from '../../lib/use-mobile';
 
 const ROLE_STYLES: Record<string, string> = {
   system: 'bg-accent/10 text-accent',
@@ -34,6 +35,7 @@ export default function FollowUpInput({
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
   const t = useT();
+  const isMobile = useIsMobile();
 
   // Draft survives node switches (the component remounts per node) and
   // panel close/reopen; cleared on submit.
@@ -91,6 +93,7 @@ export default function FollowUpInput({
 
   // Auto-focus continue input when switching nodes or staging selected text
   useEffect(() => {
+    if (isMobile) return;
     const t = setTimeout(() => {
       if (continueRef.current) {
         continueRef.current.focus();
@@ -99,7 +102,7 @@ export default function FollowUpInput({
     }, 100);
     return () => clearTimeout(t);
      
-  }, [nodeId, branchContext]);
+  }, [nodeId, branchContext, isMobile]);
 
   const submit = () => {
     if (!continueInput.trim()) return;
@@ -118,7 +121,7 @@ export default function FollowUpInput({
   };
 
   return (
-    <div className="relative shrink-0 px-3 pb-3 pt-1">
+    <div className="relative shrink-0 px-3 pb-3 pt-1 max-md:px-2 max-md:pb-2">
       {/* Context preview popover */}
       {previewOpen && (
         <div className="absolute bottom-full left-3 right-3 mb-1.5 bg-card border border-line rounded-xl shadow-lg max-h-72 overflow-y-auto py-1.5 animate-fade-in z-30">
@@ -206,7 +209,7 @@ export default function FollowUpInput({
             }
           }}
           placeholder={t('common.followUp')}
-          className="flex-1 bg-transparent text-sm text-ink placeholder-ink-faint focus:outline-none resize-none leading-relaxed max-h-[160px] overflow-y-auto"
+          className="flex-1 min-w-0 bg-transparent text-sm text-ink placeholder-ink-faint focus:outline-none resize-none leading-relaxed max-h-[160px] overflow-y-auto"
           onPaste={(e) => {
             // TEXT WINS: Office copies carry text plus a bitmap of the
             // selection — only image-only clipboards become attachments.
@@ -222,14 +225,14 @@ export default function FollowUpInput({
         <button
           onClick={() => fileRef.current?.click()}
           title={t('followup.attach')}
-          className="text-ink-faint hover:text-accent transition-colors shrink-0 rounded-full w-8 h-8 flex items-center justify-center hover:bg-line"
+          className="text-ink-faint hover:text-accent transition-colors shrink-0 rounded-full w-8 h-8 max-md:w-10 max-md:h-10 flex items-center justify-center hover:bg-line"
         >
           <Paperclip size={16} strokeWidth={1.75} />
         </button>
         <button
           onClick={submit}
           disabled={!continueInput.trim()}
-          className="text-ink-faint hover:text-accent disabled:opacity-30 disabled:hover:text-ink-faint transition-colors shrink-0 rounded-full w-7 h-7 flex items-center justify-center hover:bg-line"
+          className="text-ink-faint hover:text-accent disabled:opacity-30 disabled:hover:text-ink-faint transition-colors shrink-0 rounded-full w-7 h-7 max-md:w-10 max-md:h-10 flex items-center justify-center hover:bg-line"
         >
           <Send size={18} strokeWidth={1.75} />
         </button>

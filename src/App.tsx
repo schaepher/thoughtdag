@@ -97,6 +97,7 @@ import { TimelineBar } from './components/ui/TimelineBar';
 import TimelineOverviewModal from './components/ui/TimelineOverviewModal';
 import TurnGroupsPanel from './components/TurnGroupsPanel';
 import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
+import { phoneNodeZoom, useIsMobile } from './lib/use-mobile';
 
 // One node type key, three renderers: content nodes (notes / files) render
 // the same in every mode; otherwise the active project's kind decides
@@ -218,6 +219,12 @@ function Canvas() {
   const { nodes, edges, setNodes, setEdges, addQuestion, undo, redo, addCrossLink, setSelectedNodeId, setSelectedNodeIds, history, historyIndex, relayout } = useStore();
   const undoable = undoState({ nodes, edges, history, historyIndex });
   const t = useT();
+  const isMobile = useIsMobile();
+  // A full 520px card at zoom 1 cannot fit a phone. Centralizing the cap
+  // keeps every "fly to node" destination readable and in reach.
+  const fitZoomForPhone = useCallback(() => (
+    isMobile ? Math.max(0.55, Math.min(1, (window.innerWidth - 32) / 520)) : 1
+  ), [isMobile]);
   const setTutorialOpen = useUiStore((s) => s.setTutorialOpen);
   const annotationsHidden = useUiStore((s) => s.annotationsHidden);
   const setAnnotationsHidden = useUiStore((s) => s.setAnnotationsHidden);
@@ -256,14 +263,14 @@ function Canvas() {
       useUiStore.getState().setPanelOpen(true);
     }
     window.setTimeout(() => {
-      const zoom = 0.9;
+      const zoom = Math.min(0.9, fitZoomForPhone());
       rfInstance.current?.setCenter(
         n.position.x + 260 + panelShift(n.id) / (2 * zoom),
         n.position.y + 140,
         { zoom, duration: 400 },
       );
     }, 150);
-  }, [arrivalFocus, activeProjectId]);
+  }, [arrivalFocus, activeProjectId, fitZoomForPhone]);
   // Appearance: lighting swaps the token set, paper swaps the canvas texture
   // (and turns the grid's snapping on). Edge colors resolve per theme.
   const paperTexture = useAppearance((s) => s.paper);
@@ -291,13 +298,13 @@ function Canvas() {
   const centerNode = useCallback((n: { id: string; position: { x: number; y: number } }, opts: { zoom?: number; duration?: number; offX?: number } = {}) => {
     const rf = rfInstance.current;
     if (!rf) return;
-    const zoom = opts.zoom ?? rf.getZoom();
+    const zoom = Math.min(opts.zoom ?? rf.getZoom(), fitZoomForPhone());
     rf.setCenter(
       n.position.x + (opts.offX ?? 260) + panelShift(n.id) / (2 * zoom),
       n.position.y + 110,
       { zoom, duration: opts.duration ?? 350 },
     );
-  }, []);
+  }, [fitZoomForPhone]);
   const lang = useI18n((s) => s.lang);
   const condenseRunState = useUiStore((s) => s.condenseRun);
   const condenseBuilding = condenseRunState.status === 'building';
@@ -329,13 +336,16 @@ function Canvas() {
         if (inst.getViewport().zoom < 0.34) {
           const first = [...useStore.getState().nodes]
             .sort((x, y) => (x.data.createdAt ?? '').localeCompare(y.data.createdAt ?? ''))[0];
-          if (first) inst.setCenter(first.position.x + 300, first.position.y + 240, { zoom: 0.6, duration: 550 });
+          if (first) inst.setCenter(first.position.x + 300, first.position.y + 240, {
+            zoom: isMobile ? fitZoomForPhone() : 0.6,
+            duration: 550,
+          });
         }
       }, 680);
     }, 100);
     // the example canvas is the classroom: first visit opens the lesson
     if (!localStorage.getItem('thoughtdag.tutorialDone')) setTutorialOpen(true);
-  }, [lang, setTutorialOpen]);
+  }, [lang, setTutorialOpen, isMobile, fitZoomForPhone]);
 
   // ── Orchestration (paradigm) mode helpers ──
   const addStep = useCallback((kind: 'human' | 'prompt') => {
@@ -587,11 +597,21 @@ function Canvas() {
     if (nodes.length > prevNodeCount.current && rfInstance.current) {
       const newest = nodes[nodes.length - 1];
       if (newest) {
-        setTimeout(() => centerNode(newest, { zoom: 1, duration: 400, offX: 220 }), 100);
+        setTimeout(() => {
+          centerNode(newest, { zoom: 1, duration: 400, offX: 220 });
+          // A phone has no room to watch a new answer beside the map:
+          // land it in the full-screen reading panel instead.
+          const kind = newest.data.stepKind ?? '';
+          if (isMobile && newest.data.question
+            && !['note', 'file', 'link', 'frame', 'human', 'prompt'].includes(kind)
+            && useStore.getState().selectedNodeId === newest.id) {
+            useUiStore.getState().setPanelOpen(true);
+          }
+        }, 100);
       }
     }
     prevNodeCount.current = nodes.length;
-  }, [nodes, centerNode]);
+  }, [nodes, centerNode, isMobile]);
 
   // Apply React Flow changes against the LIVE store state, never the render
   // closure: a click that both mutates a node (e.g. submitting a human turn)
@@ -838,6 +858,10 @@ function Canvas() {
       if (e.key === 'Escape') {
         const target = e.target as HTMLElement;
         if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
+        // A canvas menu is the innermost layer: closing it must not also
+        // clear the selection and detach the menu's own listener mid-event.
+        if (nodeMenu) { setNodeMenu(null); return; }
+        if (edgeMenu) { setEdgeMenu(null); return; }
         if (selectedNodeIds.length > 1) {
           setSelectedNodeIds([]);
         } else if (selectedNodeId) {
@@ -868,7 +892,7 @@ function Canvas() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo, selectedNodeId, selectedNodeIds, setSelectedNodeId, setSelectedNodeIds, batchDelete, edges, deleteEdges, isParadigm, centerNode]);
+  }, [undo, redo, selectedNodeId, selectedNodeIds, setSelectedNodeId, setSelectedNodeIds, batchDelete, edges, deleteEdges, isParadigm, centerNode, nodeMenu, edgeMenu]);
 
   const handleSubmit = () => {
     if (!inputValue.trim()) return;
@@ -1221,7 +1245,7 @@ function Canvas() {
                 useUiStore.getState().setPanelOpen(true);
               }
               window.setTimeout(() => {
-                const zoom = 0.9;
+                const zoom = Math.min(0.9, fitZoomForPhone());
                 instance.setCenter(n.position.x + 260 + panelShift(n.id) / (2 * zoom), n.position.y + 140, { zoom, duration: 400 });
               }, 150);
             }
@@ -1293,9 +1317,14 @@ function Canvas() {
         )}
         <ZoomTierTag />
         <ThoughtMapPill panelShiftWidth={panelOpen ? livePanelWidth : 0} />
-        <TimelineBar />
-        <Controls position="bottom-left" />
-        {nodes.length > 0 && <MiniMap
+        {!isMobile && <TimelineBar />}
+        {(hasNodes || isParadigm) && (
+          <Controls
+            position="bottom-left"
+            className={isMobile ? `tdag-controls-mobile${selectedNodeId && !panelOpen ? ' tdag-controls-raised' : ''}` : undefined}
+          />
+        )}
+        {nodes.length > 0 && !isMobile && <MiniMap
           nodeColor={(node) => {
             const data = node.data as Record<string, unknown>;
             // information density over decoration: type is color, archived
@@ -1356,9 +1385,12 @@ function Canvas() {
         </div>
       )}
       {!hasNodes && !isParadigm && !isViewerMode && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
+        <div
+          data-landing
+          className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden max-md:pointer-events-auto max-md:items-start max-md:overflow-x-hidden max-md:overflow-y-auto max-md:px-3 max-md:pb-24 max-md:pt-[calc(5.5rem+var(--tdag-safe-top))]"
+        >
           {/* Watermark: faint DAG sketches anchoring the corners */}
-          <svg className="absolute -left-10 top-[8%] w-[360px] h-[300px] opacity-[0.35] pointer-events-none" viewBox="0 0 360 300" aria-hidden>
+          <svg className="tdag-landing-watermark absolute -left-10 top-[8%] w-[360px] h-[300px] opacity-[0.35] pointer-events-none" viewBox="0 0 360 300" aria-hidden>
             <path d="M80 40 C80 90 80 90 80 130 M80 170 C80 210 80 210 80 250" stroke={COLORS.line} strokeWidth="2" fill="none" />
             <path d="M95 150 C150 150 150 90 205 88" stroke={COLORS.line} strokeWidth="2" strokeDasharray="6 5" fill="none" />
             <circle cx="80" cy="30" r="7" fill={COLORS.line} />
@@ -1366,7 +1398,7 @@ function Canvas() {
             <circle cx="80" cy="262" r="7" fill={COLORS.line} />
             <circle cx="218" cy="88" r="7" fill={COLORS.line} />
           </svg>
-          <svg className="absolute right-[-30px] bottom-[10%] w-[320px] h-[280px] opacity-[0.35] pointer-events-none" viewBox="0 0 320 280" aria-hidden>
+          <svg className="tdag-landing-watermark absolute right-[-30px] bottom-[10%] w-[320px] h-[280px] opacity-[0.35] pointer-events-none" viewBox="0 0 320 280" aria-hidden>
             <path d="M240 30 C240 80 240 80 240 120 M240 160 C240 200 240 200 240 240" stroke={COLORS.line} strokeWidth="2" fill="none" />
             <path d="M225 140 C170 140 170 210 115 212" stroke={COLORS.line} strokeWidth="2" strokeDasharray="6 5" fill="none" />
             <circle cx="240" cy="20" r="7" fill={COLORS.line} />
@@ -1375,7 +1407,7 @@ function Canvas() {
             <circle cx="102" cy="212" r="7" fill={COLORS.line} />
           </svg>
 
-          <div className="pointer-events-auto w-[560px] animate-fade-in relative">
+          <div className="pointer-events-auto w-[560px] max-md:w-full max-w-[560px] animate-fade-in relative">
             <div className="text-center mb-8">
               {/* Mark: a tiny DAG lighting up — main chain in accent, explore branch in warm */}
               <svg width="52" height="52" viewBox="0 0 44 44" className="mx-auto mb-4" aria-hidden>
@@ -1387,7 +1419,7 @@ function Canvas() {
                 <line className="dag-pop" style={{ animationDelay: '0.8s' }} x1="25.5" y1="23.5" x2="33" y2="28.5" stroke={COLORS.warm} strokeWidth="2" strokeLinecap="round" strokeDasharray="3 3" />
                 <circle className="dag-pop" style={{ animationDelay: '0.95s' }} cx="36" cy="30" r="3.5" fill={COLORS.warm} />
               </svg>
-              <h1 className="text-4xl font-semibold tracking-tight text-ink mb-2.5">ThoughtDAG</h1>
+              <h1 className="text-4xl max-md:text-3xl font-semibold tracking-tight text-ink mb-2.5">ThoughtDAG</h1>
               <p className="text-sm text-ink-muted">{t('landing.tagline')}</p>
               <p className="text-xs text-ink-muted mt-1.5 font-medium">{t('landing.mechanism')}</p>
             </div>
@@ -1406,7 +1438,7 @@ function Canvas() {
                 placeholder={t('landing.placeholder')}
                 className="w-full bg-transparent text-ink text-sm leading-relaxed resize-none focus:outline-none placeholder-ink-faint"
                 rows={3}
-                autoFocus
+                autoFocus={!isMobile}
               />
               {/* Pending attachments preview */}
               {pendingAttachments.length > 0 && (
@@ -1577,7 +1609,7 @@ function Canvas() {
             )}
 
             {/* What makes this different — three quiet cards */}
-            <div className="grid grid-cols-3 gap-3 mt-6">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-6">
               {([
                 { icon: GitBranch, title: 'landing.feature1.title', desc: 'landing.feature1.desc' },
                 { icon: Workflow, title: 'landing.feature2.title', desc: 'landing.feature2.desc' },
@@ -1611,19 +1643,37 @@ function Canvas() {
 
       {/* Project switcher */}
       {!isViewerMode && <ProjectSwitcher onSwitched={afterProjectSwitch} />}
+      {/* A soft band keeps scrolled landing content from colliding with the
+          two fixed top controls. */}
+      {isMobile && !isViewerMode && !hasNodes && !isParadigm && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-x-0 top-0 z-[19] h-[calc(4.5rem+var(--tdag-safe-top))] bg-surface md:hidden"
+        />
+      )}
+      {/* Language switch stays reachable on the phone's top edge; the
+          bottom toolbar is reserved for canvas actions. */}
+      {isMobile && !isViewerMode && (
+        <div className="fixed right-3 top-[calc(0.75rem+var(--tdag-safe-top))] z-20">
+          <LangSwitch />
+        </div>
+      )}
 
       {/* Content palette — canvas material, both modes. Click drops at the
           viewport center; DRAG drops at the pointer. Paste works anywhere:
           text → note, a URL → link snapshot, image/files → file node. */}
       {(hasNodes || isParadigm) && !isViewerMode && (
-        <div className="absolute top-[38%] -translate-y-1/2 left-4 z-10 flex flex-col gap-1.5 bg-card/90 backdrop-blur border border-line rounded-xl p-1.5 shadow-sm">
+        <div
+          data-content-palette
+          className="absolute top-[38%] -translate-y-1/2 left-4 z-10 flex flex-col gap-1.5 bg-card/90 backdrop-blur border border-line rounded-xl p-1.5 shadow-sm max-md:left-2 max-md:gap-1 max-md:p-1"
+        >
           {!isParadigm && (
             <button
               onClick={() => spawnAskNode(flowPosAt(null))}
               draggable
               onDragStart={(e) => { e.dataTransfer.setData('application/thoughtdag-content', 'ask'); e.dataTransfer.effectAllowed = 'copy'; }}
               title={t('palette.askTitle')}
-              className="w-9 h-9 rounded-lg flex items-center justify-center text-accent hover:bg-accent/10 transition-colors cursor-grab"
+              className="w-9 h-9 max-md:w-10 max-md:h-10 rounded-lg flex items-center justify-center text-accent hover:bg-accent/10 transition-colors cursor-grab"
             >
               <MessageCircleQuestion size={17} strokeWidth={1.75} />
             </button>
@@ -1631,21 +1681,21 @@ function Canvas() {
           <button
             onPointerDown={(e) => paletteDrag(e, (screen) => spawnContentNode('note', flowPosAt(screen)))}
             title={t('palette.noteTitle')}
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-amber-600 hover:bg-amber-500/10 transition-colors"
+            className="w-9 h-9 max-md:w-10 max-md:h-10 rounded-lg flex items-center justify-center text-amber-600 hover:bg-amber-500/10 transition-colors"
           >
             <StickyNote size={17} strokeWidth={1.75} />
           </button>
           <button
             onPointerDown={(e) => paletteDrag(e, (screen) => spawnContentNode('file', flowPosAt(screen)))}
             title={t('palette.fileTitle')}
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-ink-muted hover:bg-wash transition-colors"
+            className="w-9 h-9 max-md:w-10 max-md:h-10 rounded-lg flex items-center justify-center text-ink-muted hover:bg-wash transition-colors"
           >
             <Paperclip size={17} strokeWidth={1.75} />
           </button>
           <button
             onPointerDown={(e) => paletteDrag(e, (screen) => spawnFrame(flowPosAt(screen)))}
             title={t('palette.frameTitle')}
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-ink-muted hover:bg-wash transition-colors"
+            className="w-9 h-9 max-md:w-10 max-md:h-10 rounded-lg flex items-center justify-center text-ink-muted hover:bg-wash transition-colors"
           >
             <Frame size={17} strokeWidth={1.75} />
           </button>
@@ -1695,8 +1745,8 @@ function Canvas() {
           is open it slides left instead of hiding underneath. */}
       {!isViewerMode && (
       <div
-        className="absolute top-4 z-10 flex gap-1.5 items-center transition-[right] duration-200"
-        style={{ right: panelOpen ? livePanelWidth + PANEL_INSET + 12 : 16 }}
+        className={`absolute top-4 z-10 flex gap-1.5 items-center transition-[right] duration-200 max-md:fixed max-md:left-0 max-md:right-0 max-md:top-auto max-md:bottom-0 max-md:z-30 max-md:gap-1 max-md:px-2 max-md:pt-2 max-md:overflow-x-auto max-md:border-t max-md:border-line max-md:bg-card max-md:shadow-[0_-4px_18px_rgba(0,0,0,0.08)] ${isMobile && !hasNodes && !isParadigm ? 'max-md:hidden' : ''}`}
+        style={isMobile ? undefined : { right: panelOpen ? livePanelWidth + PANEL_INSET + 12 : 16 }}
         data-top-toolbar
       >
         {isParadigm && (
@@ -1723,8 +1773,8 @@ function Canvas() {
           </>
         )}
         {!isParadigm && <WaitingPill />}
-        {!isParadigm && <AgentCwdChip />}
-        {!isParadigm && <AgentPermissionChip />}
+        {!isParadigm && !isMobile && <AgentCwdChip />}
+        {!isParadigm && !isMobile && <AgentPermissionChip />}
         {!isParadigm && <ModelPicker />}
         {/* Landing convenience only: inside the canvas the picker's own
             empty state (Connect a model) is the door — no twin key icon. */}
@@ -1764,7 +1814,7 @@ function Canvas() {
             <ListRestart size={14} strokeWidth={1.75} /> {staleCount}
           </button>
         )}
-        {hasNodes && frames.length > 0 && (
+        {hasNodes && frames.length > 0 && !isMobile && (
           <div ref={frameNavRef} className="relative">
             <button
               onClick={() => setFrameNavOpen((v) => !v)}
@@ -1817,8 +1867,8 @@ function Canvas() {
             <Search size={15} strokeWidth={1.75} />
           </button>
         )}
-        <LangSwitch />
-        {hasNodes && !isParadigm && (
+        {!isMobile && <LangSwitch />}
+        {hasNodes && !isParadigm && !isMobile && (
           <DiagnosticsPanel showTrigger={false} openPing={diagPing} onLocate={(id) => {
             const n = useStore.getState().nodes.find((x) => x.id === id);
             if (n) {
@@ -1839,7 +1889,7 @@ function Canvas() {
             <Loader2 size={14} strokeWidth={1.75} className="animate-spin" /><span className="text-2xs font-mono">{condenseRunState.current}/{condenseRunState.total}</span>
           </button>
         )}
-        {backupCapable() && (
+        {!isMobile && backupCapable() && (
           <button
             onClick={() => useUiStore.getState().setBackupDialogOpen(true)}
             className="bg-card/90 backdrop-blur border border-line rounded-lg w-8 h-8 flex items-center justify-center shadow-sm hover:bg-wash transition-colors text-ink-muted hover:text-accent"
@@ -1863,7 +1913,7 @@ function Canvas() {
             <MoreHorizontal size={15} strokeWidth={1.75} />
           </button>
           {moreOpen && (
-            <div className="absolute right-0 top-full mt-1.5 bg-card border border-line rounded-xl shadow-lg py-1 w-[220px] z-30 animate-fade-in">
+            <div className="tdag-more-menu absolute right-0 top-full mt-1.5 bg-card border border-line rounded-xl shadow-lg py-1 w-[220px] z-30 animate-fade-in">
               {hasNodes && (
                 <button
                   onClick={() => { setMoreOpen(false); setAnnotationsHidden(!annotationsHidden); }}
@@ -1872,6 +1922,27 @@ function Canvas() {
                 >
                   <StickyNote size={14} strokeWidth={1.75} className={`shrink-0 ${annotationsHidden ? 'text-accent' : 'text-ink-faint'}`} /> {annotationsHidden ? t('toolbar.menuAnnotationsShow') : t('toolbar.menuAnnotationsHide')}
                 </button>
+              )}
+              {isMobile && hasNodes && frames.length > 0 && (
+                <div className="px-3 py-1.5" data-mobile-frame-menu>
+                  <div className="text-2xs text-ink-faint font-medium mb-1">{t('toolbar.frames')}</div>
+                  {frames.map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        rfInstance.current?.fitBounds(
+                          { x: f.position.x, y: f.position.y, width: f.width ?? 640, height: f.height ?? 420 },
+                          { duration: 400, padding: 0.15 },
+                        );
+                      }}
+                      className="w-full text-left py-2 text-xs text-ink hover:bg-wash transition-colors flex items-center gap-2"
+                    >
+                      <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${(FRAME_COLORS[f.data.frameColor ?? 'gray'] ?? FRAME_COLORS.gray).dot}`} />
+                      <span className="truncate">{f.data.question || t('frame.untitled')}</span>
+                    </button>
+                  ))}
+                </div>
               )}
               <button
                 onClick={() => { setMoreOpen(false); setWheelPans(!wheelPans); }}
@@ -1981,6 +2052,24 @@ function Canvas() {
                   <FileText size={14} strokeWidth={1.75} className="text-ink-faint shrink-0" /> {t('toolbar.exportEvents')}
                 </button>
               )}
+              {isMobile && hasNodes && (
+                <button
+                  onClick={() => { setMoreOpen(false); useUiStore.getState().setTimelineOverviewOpen(true); }}
+                  className="w-full text-left px-3 py-2 text-xs text-ink hover:bg-wash transition-colors flex items-center gap-2.5"
+                  data-mobile-timeline-entry
+                >
+                  <HistoryIcon size={14} strokeWidth={1.75} className="text-ink-faint shrink-0" /> {t('timeline.openOverview')}
+                </button>
+              )}
+              {isMobile && backupCapable() && (
+                <button
+                  onClick={() => { setMoreOpen(false); useUiStore.getState().setBackupDialogOpen(true); }}
+                  className="w-full text-left px-3 py-2 text-xs text-ink hover:bg-wash transition-colors flex items-center gap-2.5"
+                  data-mobile-backup-entry
+                >
+                  <FolderSync size={14} strokeWidth={1.75} className="text-ink-faint shrink-0" /> {t('backup.dialogTitle')}
+                </button>
+              )}
               {hasNodes && <div className="border-t border-line/60 my-1" />}
               {/* appearance: two independent axes — lighting remaps the
                   tokens, paper retextures the canvas (and arms snapping) */}
@@ -2086,6 +2175,50 @@ function Canvas() {
           <Redo2 size={16} strokeWidth={1.75} />
         </button>
       </div>
+      )}
+
+      {/* Phone node actions: tap a card, then choose what to do with it.
+          The desktop equivalent is hover + right-click, neither of which
+          exists on a touch screen. */}
+      {isMobile && selectedNode && !panelOpen && !multiSelected && !chatOpen && !searchOpen && !nodeMenu
+        && (!isViewerMode || !selectedIsContent || selectedKind === 'file' || selectedKind === 'link') && (
+        <div
+          data-mobile-node-actions
+          aria-label={t('mobile.nodeActions')}
+          className="fixed left-3 right-3 z-20 flex items-center gap-2 rounded-2xl border border-line bg-card/95 px-3 py-2 shadow-lg backdrop-blur"
+          style={{ bottom: 'calc(68px + var(--tdag-safe-bottom))' }}
+        >
+          <span className="min-w-0 flex-1 truncate text-xs text-ink-faint">
+            {selectedNode.data.question || selectedNode.data.attachments?.[0]?.name || t('mobile.nodeActions')}
+          </span>
+          {!selectedIsContent && (
+            <button
+              data-mobile-details
+              onClick={() => useUiStore.getState().setPanelOpen(true)}
+              className="h-11 px-3.5 rounded-xl bg-accent text-white text-sm font-medium flex items-center gap-1.5 shrink-0 active:opacity-80"
+            >
+              <BookOpen size={15} strokeWidth={1.75} /> {t('mobile.details')}
+            </button>
+          )}
+          {(selectedKind === 'file' || selectedKind === 'link') && (
+            <button
+              data-mobile-read
+              onClick={() => useUiStore.getState().setReaderNodeId(selectedNode.id)}
+              className="h-11 px-3.5 rounded-xl bg-accent text-white text-sm font-medium flex items-center gap-1.5 shrink-0 active:opacity-80"
+            >
+              <BookOpen size={15} strokeWidth={1.75} /> {t('mobile.read')}
+            </button>
+          )}
+          {!isViewerMode && (
+            <button
+              data-mobile-more
+              onClick={() => setNodeMenu({ x: window.innerWidth / 2, y: window.innerHeight / 2, nodeId: selectedNode.id })}
+              className="h-11 px-3.5 rounded-xl border border-line text-ink text-sm font-medium flex items-center gap-1.5 shrink-0 active:bg-wash"
+            >
+              <MoreHorizontal size={15} strokeWidth={1.75} /> {t('mobile.more')}
+            </button>
+          )}
+        </div>
       )}
 
       {/* Multi-select toolbar */}
@@ -2214,6 +2347,8 @@ function ThoughtMapPill({ panelShiftWidth }: { panelShiftWidth: number }) {
   const rf = useReactFlow();
   const nodeCount = useStore((s) => s.nodes.length);
   const nodes = useStore((s) => s.nodes);
+  const isMobile = useIsMobile();
+  const selectedNodeId = useStore((s) => s.selectedNodeId);
 
   // The flight destination: the thought node touched most recently.
   // Content nodes (notes, files, links, frames) never count as "work".
@@ -2229,19 +2364,21 @@ function ThoughtMapPill({ panelShiftWidth }: { panelShiftWidth: number }) {
     return best ? { node: best, at: bestAt } : null;
   }, [nodes]);
 
-  if (isViewerMode || tier === 'work' || nodeCount < 2) return null;
+  // On a phone the selected-node action bar owns this bottom band.
+  if (isViewerMode || tier === 'work' || nodeCount < 2 || (isMobile && selectedNodeId)) return null;
 
   const flyBack = () => {
     if (!lastActive) return;
     useUiStore.getState().setBeaconNodeId(null);
     const { node } = lastActive;
-    rf.setCenter(node.position.x + 260, node.position.y + 110, { zoom: 1, duration: 1100 });
+    const targetZoom = phoneNodeZoom(1);
+    rf.setCenter(node.position.x + 260, node.position.y + 110, { zoom: targetZoom, duration: 1100 });
     // three beats: flight → panel opens (recentered for its width) → recap toast
     window.setTimeout(() => {
       useStore.getState().setSelectedNodeId(node.id);
       useUiStore.getState().setPanelOpen(true);
       window.setTimeout(() => {
-        rf.setCenter(node.position.x + 260 + panelShift(node.id) / 2, node.position.y + 110, { zoom: 1, duration: 300 });
+        rf.setCenter(node.position.x + 260 + panelShift(node.id) / 2, node.position.y + 110, { zoom: targetZoom, duration: 300 });
       }, 60);
     }, 1150);
     window.setTimeout(() => {

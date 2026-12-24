@@ -18,6 +18,7 @@ import { countTokens } from '../utils';
 import { useT, fmt } from '../i18n';
 import { isViewerMode } from '../lib/viewer';
 import { recallSourceLine } from '../lib/recall';
+import { phoneNodeZoom } from '../lib/use-mobile';
 
 // Content nodes: canvas material, not turns. A note (markdown), a file
 // (attachments) or a link (stamped web snapshot) that never generates — it
@@ -143,7 +144,7 @@ export default function ContentNode({ id, data, selected }: NodeProps<ThoughtNod
           e.stopPropagation();
           // documents open where they are read; notes zoom to working scale
           if (kind === 'file' || kind === 'link') useUiStore.getState().setReaderNodeId(id);
-          else rf.setCenter((nodePos?.x ?? 0) + 200, (nodePos?.y ?? 0) + 120, { zoom: 1, duration: 300 });
+          else rf.setCenter((nodePos?.x ?? 0) + 200, (nodePos?.y ?? 0) + 120, { zoom: phoneNodeZoom(1), duration: 300 });
         }}
         title={`${t(kind === 'file' ? 'glyph.file' : kind === 'link' ? 'glyph.link' : 'glyph.note')}\n${kind === 'file' ? (attachments[0]?.name ?? '') : kind === 'link' ? (data.linkTitle || data.linkUrl || '') : data.question.replace(/\s+/g, ' ').slice(0, 120)}`}>
         <span className={`w-28 h-28 rounded-[2rem] flex items-center justify-center border-4 border-card shadow-lg text-white ${
@@ -169,7 +170,7 @@ export default function ContentNode({ id, data, selected }: NodeProps<ThoughtNod
         onDoubleClick={(e) => {
           e.stopPropagation();
           if (kind === 'file' || kind === 'link') useUiStore.getState().setReaderNodeId(id);
-          else rf.setCenter((nodePos?.x ?? 0) + 200, (nodePos?.y ?? 0) + 120, { zoom: 1, duration: 300 });
+          else rf.setCenter((nodePos?.x ?? 0) + 200, (nodePos?.y ?? 0) + 120, { zoom: phoneNodeZoom(1), duration: 300 });
         }}
         data-content-plaque={kind}
       >

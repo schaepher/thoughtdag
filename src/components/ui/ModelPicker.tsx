@@ -131,10 +131,10 @@ export default function ModelPicker({ value, onChange, compact }: PickerProps) {
   const globalActive = globalId ? models.find((m) => m.id === globalId) : null;
   const label = nodeMode
     ? (active ? withEffort(active) : (globalActive ? withEffort(globalActive) : t('model.inherit')))
-    : (active ? withEffort(active) : (activeId ?? (models.length === 0 ? t('model.none') : null)));
+    : (active ? withEffort(active) : (activeId ?? t('model.none')));
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative min-w-0">
       <button
         onClick={(e) => {
           e.stopPropagation();
@@ -145,12 +145,13 @@ export default function ModelPicker({ value, onChange, compact }: PickerProps) {
           else { setEffortStepFor(null); setOpen((v) => !v); }
         }}
         className={compact
-          ? `text-xs px-3 py-2 rounded-lg transition-colors flex items-center gap-1.5 max-w-[200px] ${value ? 'bg-accent/10 text-accent' : 'bg-wash hover:bg-line text-ink-muted'}`
+          ? `text-xs px-3 py-2 rounded-lg transition-colors flex items-center gap-1.5 max-w-[200px] min-w-0 max-md:max-w-[120px] ${value ? 'bg-accent/10 text-accent' : 'bg-wash hover:bg-line text-ink-muted'}`
           : noModels
-            ? 'bg-accent/10 backdrop-blur border border-accent/40 rounded-lg h-8 px-2.5 flex items-center gap-1.5 shadow-sm hover:bg-accent/20 transition-colors text-accent max-w-[190px]'
-            : 'bg-card/90 backdrop-blur border border-line rounded-lg h-8 px-2.5 flex items-center gap-1.5 shadow-sm hover:bg-wash transition-colors text-ink-muted max-w-[190px]'}
+            ? 'bg-accent/10 backdrop-blur border border-accent/40 rounded-lg h-8 px-2.5 flex items-center gap-1.5 shadow-sm hover:bg-accent/20 transition-colors text-accent max-w-[190px] min-w-0 max-md:max-w-[120px]'
+            : 'bg-card/90 backdrop-blur border border-line rounded-lg h-8 px-2.5 flex items-center gap-1.5 shadow-sm hover:bg-wash transition-colors text-ink-muted max-w-[190px] min-w-0 max-md:max-w-[120px]'}
         title={noModels ? t('apikey.entryTitle') : nodeMode && !value ? t('model.inherit') : t('toolbar.model')}
         data-apikey-entry={noModels || undefined}
+        data-model-picker
       >
         {noModels
           ? (data?.agentsPending ? <Loader2 size={14} strokeWidth={1.75} className="shrink-0 animate-spin" /> : <KeyRound size={14} strokeWidth={1.75} className="shrink-0" />)
@@ -162,7 +163,7 @@ export default function ModelPicker({ value, onChange, compact }: PickerProps) {
       {open && (
         // Both placements drop DOWN: the compact picker lives in the panel
         // header now (an upward menu would fly off the viewport top)
-        <div className="absolute top-9 right-0 bg-card border border-line rounded-xl shadow-xl py-1.5 w-80 max-h-[60vh] overflow-y-auto z-30">
+        <div className="tdag-picker-menu absolute top-9 right-0 bg-card border border-line rounded-xl shadow-xl py-1.5 w-80 max-h-[60vh] overflow-y-auto z-30">
           {nodeMode && (
             <button
               onClick={() => pick(null)}

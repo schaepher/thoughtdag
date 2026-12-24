@@ -57,7 +57,7 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
     return () => window.removeEventListener('mousedown', handler);
   }, [menuOpen]);
 
-  const iconBtn = 'text-ink-faint hover:text-ink hover:bg-line/50 rounded-lg w-8 h-8 flex items-center justify-center transition-colors';
+  const iconBtn = 'text-ink-faint hover:text-ink hover:bg-line/50 rounded-lg w-8 h-8 max-md:w-10 max-md:h-10 flex items-center justify-center transition-colors';
   const menuItem = 'w-full text-left px-3 py-2 text-xs text-ink-muted hover:bg-wash transition-colors flex items-center gap-2';
 
   return (
@@ -87,7 +87,9 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
       >
         {isArchived ? <ArchiveRestore size={16} strokeWidth={1.75} /> : <Archive size={16} strokeWidth={1.75} />}
       </button>
-      <ModelPicker compact value={nodeModel} onChange={(m) => setNodeModel(nodeId, m)} />
+      <div className="max-md:hidden">
+        <ModelPicker compact value={nodeModel} onChange={(m) => setNodeModel(nodeId, m)} />
+      </div>
 
       <div ref={menuRef} className="relative">
         <button onClick={() => setMenuOpen((v) => !v)} title={t('panel.more')} className={`${iconBtn} ${menuOpen ? 'bg-line/50 text-ink' : ''}`}>

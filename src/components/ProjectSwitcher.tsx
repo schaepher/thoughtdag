@@ -94,12 +94,13 @@ export default function ProjectSwitcher({ onSwitched }: { onSwitched: () => void
   return (
     // z-20: the open dropdown must cover the content palette below (both
     // live on the left edge; the palette is z-10)
-    <div ref={rootRef} className="absolute top-4 left-4 z-20">
+    <div ref={rootRef} className="absolute top-4 left-4 z-20 max-md:top-[calc(0.75rem+var(--tdag-safe-top))] max-md:left-3">
       <div className="flex items-center gap-1.5">
         <button
+          data-project-switcher
           onClick={() => setOpen(!open)}
           disabled={switching}
-          className="bg-card/90 backdrop-blur border border-line rounded-xl px-3.5 py-2 shadow-sm hover:bg-wash transition-colors flex items-center gap-2 text-sm text-ink max-w-[240px] disabled:opacity-60"
+          className="bg-card/90 backdrop-blur border border-line rounded-xl px-3.5 py-2 shadow-sm hover:bg-wash transition-colors flex items-center gap-2 text-sm text-ink max-w-[240px] disabled:opacity-60 max-md:h-11 max-md:max-w-[52vw] max-md:px-3 max-md:py-0"
         >
           {switching
             ? <Loader2 size={16} strokeWidth={1.75} className="animate-spin shrink-0 text-accent" />
@@ -136,7 +137,7 @@ export default function ProjectSwitcher({ onSwitched }: { onSwitched: () => void
       </div>
 
       {open && (
-        <div className="mt-1.5 bg-card border border-line rounded-xl shadow-lg py-1.5 w-[320px] animate-fade-in">
+        <div data-project-menu className="mt-1.5 bg-card border border-line rounded-xl shadow-lg py-1.5 w-[320px] max-md:w-[min(320px,calc(100vw-24px))] animate-fade-in">
           <div className="max-h-[320px] overflow-y-auto">
             {sorted.map((p) => (
               <div
@@ -178,21 +179,21 @@ export default function ProjectSwitcher({ onSwitched }: { onSwitched: () => void
                     </div>
                     <button
                       title={t('switcher.rename')}
-                      className="opacity-0 group-hover:opacity-100 text-ink-faint hover:text-ink p-1 rounded transition-all shrink-0"
+                      className="opacity-0 group-hover:opacity-100 text-ink-faint hover:text-ink p-1 max-md:p-2 rounded transition-all shrink-0"
                       onClick={(e) => { e.stopPropagation(); setRenamingId(p.id); setRenameValue(p.name); }}
                     >
                       <Pencil size={14} strokeWidth={1.75} />
                     </button>
                     <button
                       title={t('common.delete')}
-                      className="opacity-0 group-hover:opacity-100 text-ink-faint hover:text-red-500 p-1 rounded transition-all shrink-0"
+                      className="opacity-0 group-hover:opacity-100 text-ink-faint hover:text-red-500 p-1 max-md:p-2 rounded transition-all shrink-0"
                       onClick={(e) => { e.stopPropagation(); void confirmDelete(p); }}
                     >
                       <Trash2 size={14} strokeWidth={1.75} />
                     </button>
                     <button
                       title={t('switcher.archive')}
-                      className="opacity-0 group-hover:opacity-100 text-ink-faint hover:text-amber-600 p-1 rounded transition-all shrink-0"
+                      className="opacity-0 group-hover:opacity-100 text-ink-faint hover:text-amber-600 p-1 max-md:p-2 rounded transition-all shrink-0"
                       onClick={(e) => { e.stopPropagation(); void setProjectArchived(p.id, true).then(onSwitched); }}
                       data-archive-canvas
                     >

@@ -41,6 +41,8 @@ import { useT, fmt } from '../i18n';
 import MentionSurface from './ui/NodeMention';
 import { useMentions } from '../lib/mentions';
 import { isViewerMode } from '../lib/viewer';
+import { useTouchTextSelection } from '../lib/use-touch-selection';
+import { phoneNodeZoom } from '../lib/use-mobile';
 
 export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
   // Actions are stable references: selecting them one by one (instead of a
@@ -201,6 +203,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
     document.addEventListener('mouseup', handleTextSelection);
     return () => document.removeEventListener('mouseup', handleTextSelection);
   }, [handleTextSelection]);
+  useTouchTextSelection(handleTextSelection, !isViewerMode);
 
   const handleBranch = () => {
     setBranchFromText(selectedText);
@@ -551,7 +554,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
             e.stopPropagation();
             // a plaque is a map label: double-click dives to working scale
             const n = rf.getNode(id);
-            if (n) rf.setCenter(n.position.x + 260, n.position.y + 120, { zoom: 1, duration: 300 });
+            if (n) rf.setCenter(n.position.x + 260, n.position.y + 120, { zoom: phoneNodeZoom(1), duration: 300 });
           }}
         >
           {(versionSummary || data.response) ? (
@@ -1224,6 +1227,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
         >
           <div className="flex gap-1 bg-card border border-line rounded-xl shadow-lg p-1 animate-fade-in">
             <button
+              data-selection-explore
               onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); handleBranch(); }}
               className="bg-accent hover:bg-accent-strong text-white text-xs px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer"
             >
@@ -1231,6 +1235,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
             </button>
             {!selectionPos.inCode && (
               <button
+                data-selection-highlight
                 onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); handleHighlight(); }}
                 className="bg-amber-500 hover:bg-amber-400 text-white text-xs px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer"
               >

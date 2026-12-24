@@ -75,7 +75,7 @@ function SourcesDialog({ roots, counts, onChanged, onClose }: {
   );
   return (
     <div className="absolute inset-0 z-10 bg-ink/20 flex items-center justify-center" onClick={onClose}>
-      <div className="bg-surface border border-line rounded-2xl shadow-xl w-[440px] max-h-[80%] overflow-y-auto" onClick={(e) => e.stopPropagation()} data-atlas-sources-dialog>
+      <div className="bg-surface border border-line rounded-2xl shadow-xl w-[440px] max-w-[calc(100vw-24px)] max-h-[80%] overflow-y-auto" onClick={(e) => e.stopPropagation()} data-atlas-sources-dialog>
         <div className="px-4 pt-3.5 pb-2.5 border-b border-line">
           <div className="text-sm font-semibold text-ink">{t('atlas.sourcesTitle')}</div>
           <div className="text-2xs text-ink-muted mt-0.5">{t('atlas.sourcesHint')}</div>
@@ -376,8 +376,8 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
   // atlas must veil the whole canvas, side panel included.
   return createPortal(
     <div className="fixed inset-0 z-50 bg-ink/30 backdrop-blur-sm flex items-center justify-center p-6" data-session-atlas>
-      <div className="bg-surface border border-line rounded-2xl shadow-2xl w-full max-w-[980px] h-[min(680px,90vh)] flex flex-col overflow-hidden">
-        <div className="flex items-start gap-3 px-5 pt-4 pb-3 border-b border-line">
+      <div className="bg-surface border border-line rounded-2xl shadow-2xl w-full max-w-[980px] h-[min(680px,90vh)] max-md:h-[calc(100dvh-16px)] flex flex-col overflow-hidden">
+        <div className="flex items-start gap-3 px-5 pt-4 pb-3 border-b border-line max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:pt-3">
           <div className="flex-1 min-w-0">
             <div className="text-base font-semibold text-ink">{t(tab === 'memory' ? 'memory.managerTitle' : 'atlas.title')}</div>
             <div className="text-xs text-ink-muted mt-0.5">{t(tab === 'memory' ? 'mp.subtitle' : 'atlas.subtitle')}</div>
@@ -447,7 +447,7 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
             <X size={18} strokeWidth={1.75} />
           </button>
         </div>
-        <div className="flex items-center gap-3 px-5 py-2 border-b border-line shrink-0" data-atlas-tabs>
+        <div className="flex items-center gap-3 px-5 py-2 border-b border-line shrink-0 max-md:flex-wrap max-md:gap-2 max-md:px-3" data-atlas-tabs>
           <div className="flex items-center bg-wash rounded-lg p-0.5 shrink-0">
             {(['sessions', 'memory'] as const).map((k) => (
               <button
@@ -462,7 +462,7 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
             ))}
           </div>
           {canRecall && (
-            <div className="flex items-center gap-1.5 border border-line rounded-lg px-2.5 py-1 bg-card flex-1 max-w-[520px]">
+            <div className="flex items-center gap-1.5 border border-line rounded-lg px-2.5 py-1 bg-card flex-1 max-w-[520px] max-md:max-w-none max-md:min-w-[140px]">
               <Search size={13} strokeWidth={1.75} className="text-ink-faint shrink-0" />
               <input
                 value={query}
@@ -480,10 +480,10 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
             <MemoryPage query={canRecall ? query : ''} onOpened={() => { onClose(); onSwitched(); }} />
           </div>
         ) : (
-        <div className="flex-1 flex min-h-0">
+        <div className="flex-1 flex min-h-0 max-md:flex-col">
           {/* left: recent work first (the "where was I" answer), then the
               external world's folders, then the native region */}
-          <div className="w-[260px] border-r border-line overflow-y-auto py-2 shrink-0">
+          <div className="w-[260px] max-md:w-full max-md:max-h-[34%] max-md:border-r-0 max-md:border-b border-r border-line overflow-y-auto py-2 shrink-0">
             <div className="px-4 py-1 text-2xs uppercase tracking-wide text-ink-faint">{t('atlas.recent')}</div>
             {projects.filter((p) => !p.archived).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6).map((p) => (
               <button
@@ -542,7 +542,7 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
           </div>
 
           {/* right: the selected group's sessions, or native canvases */}
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto p-4 max-md:p-3">
             {canRecall && query.trim().length >= 2 && <RecallResults phrase={query} onOpened={() => { onClose(); onSwitched(); }} />}
             {selected === 'canvases' ? (
               <div className="space-y-1.5">
@@ -613,13 +613,13 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
                 {(cards?.length ?? 0) > 0 && (
                 <div className="flex items-center gap-2 mb-3 flex-wrap">
                   {!canRecall && (
-                  <div className="flex items-center gap-1.5 border border-line rounded-lg px-2 py-1 bg-card">
+                  <div className="flex items-center gap-1.5 border border-line rounded-lg px-2 py-1 bg-card max-md:flex-1 max-md:min-w-[140px]">
                     <Search size={13} strokeWidth={1.75} className="text-ink-faint shrink-0" />
                     <input
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder={t('atlas.filterTitle')}
-                      className="text-sm bg-transparent focus:outline-none w-[150px] text-ink placeholder:text-ink-faint"
+                      className="text-sm bg-transparent focus:outline-none w-[150px] max-md:w-full text-ink placeholder:text-ink-faint"
                       data-atlas-filter
                     />
                   </div>
@@ -804,7 +804,7 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
         )}
         {(mountPick || mergePick) && (
           <div className="absolute inset-0 z-10 bg-ink/20 flex items-center justify-center" onClick={() => { setMountPick(null); setMergePick(false); }}>
-            <div className="bg-surface border border-line rounded-2xl shadow-xl w-[400px] max-h-[70%] overflow-y-auto" onClick={(e) => e.stopPropagation()} data-atlas-mount-picker>
+            <div className="bg-surface border border-line rounded-2xl shadow-xl w-[400px] max-w-[calc(100vw-24px)] max-h-[70%] overflow-y-auto" onClick={(e) => e.stopPropagation()} data-atlas-mount-picker>
               <div className="px-4 pt-3.5 pb-2.5 border-b border-line">
                 <div className="text-sm font-semibold text-ink">{t(mergePick ? 'atlas.mergeInto' : 'atlas.mountTo')}</div>
                 <div className="text-2xs text-ink-muted mt-0.5">{t(mergePick ? 'atlas.mergeSelected' : 'atlas.mountHint').replace('{n}', String(picked.size))}</div>

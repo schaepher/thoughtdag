@@ -241,18 +241,18 @@ export default function ApiKeyModal() {
 
   return createPortal((
     <div className="fixed inset-0 z-[60] bg-ink/30 backdrop-blur-sm flex items-center justify-center p-6" onClick={() => { setOpen(false); resetAdd(); }}>
-      <div className="bg-card rounded-2xl shadow-2xl border border-line w-[560px] max-h-[86vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 px-5 py-3 border-b border-line shrink-0">
+      <div data-apikey-modal className="bg-card rounded-2xl shadow-2xl border border-line w-[560px] max-h-[86vh] flex flex-col max-md:w-full max-md:max-h-[calc(100dvh-16px)] max-md:rounded-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-2 px-5 py-3 border-b border-line shrink-0 max-md:flex-wrap max-md:px-3 max-md:py-2">
           <KeyRound size={15} strokeWidth={1.75} className="text-accent shrink-0" />
           <span className="text-sm font-semibold text-ink">{t('provider.title')}</span>
           {/* two doors, one per kind of model: the slow thinking that answers, the fast thinking that judges */}
-          <div className="flex-1 flex justify-center">
+          <div className="flex-1 flex justify-center max-md:order-3 max-md:flex-none max-md:basis-full max-md:justify-start">
             <div className="inline-flex rounded-lg border border-line bg-wash/60 p-0.5 text-xs" data-apikey-tabs>
-              <button onClick={() => { setJudgeView(false); resetAdd(); }} className={`px-3 py-1 rounded-md transition-colors ${!judgeView ? 'bg-card text-ink shadow-sm' : 'text-ink-muted hover:text-ink'}`} data-apikey-tab="slow">{t('provider.tabSlow')}</button>
-              <button onClick={() => { setJudgeView(true); resetAdd(); }} className={`px-3 py-1 rounded-md transition-colors ${judgeView ? 'bg-card text-ink shadow-sm' : 'text-ink-muted hover:text-ink'}`} data-apikey-tab="fast">{t('provider.tabFast')}</button>
+              <button onClick={() => { setJudgeView(false); resetAdd(); }} className={`px-3 py-1 rounded-md whitespace-nowrap transition-colors ${!judgeView ? 'bg-card text-ink shadow-sm' : 'text-ink-muted hover:text-ink'}`} data-apikey-tab="slow">{t('provider.tabSlow')}</button>
+              <button onClick={() => { setJudgeView(true); resetAdd(); }} className={`px-3 py-1 rounded-md whitespace-nowrap transition-colors ${judgeView ? 'bg-card text-ink shadow-sm' : 'text-ink-muted hover:text-ink'}`} data-apikey-tab="fast">{t('provider.tabFast')}</button>
             </div>
           </div>
-          <button onClick={() => { setOpen(false); resetAdd(); }} className="text-ink-faint hover:text-ink w-7 h-7 rounded-lg hover:bg-wash flex items-center justify-center transition-colors shrink-0">
+          <button data-apikey-close onClick={() => { setOpen(false); resetAdd(); }} className="text-ink-faint hover:text-ink w-7 h-7 max-md:w-10 max-md:h-10 max-md:order-2 max-md:ml-auto rounded-lg hover:bg-wash flex items-center justify-center transition-colors shrink-0">
             <X size={15} strokeWidth={1.75} />
           </button>
         </div>

@@ -114,14 +114,14 @@ export default function ResponseViewer() {
 
   return createPortal((
     <div className="fixed inset-0 z-[75] bg-ink/25 backdrop-blur-[2px] flex items-center justify-center animate-fade-in" onClick={close} data-response-viewer>
-      <div ref={shellRef} className="relative bg-surface rounded-2xl shadow-2xl border border-line w-[min(920px,92vw)] h-[92vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-start gap-3 px-6 py-4 border-b border-line bg-card shrink-0">
+      <div ref={shellRef} className="relative bg-surface rounded-2xl shadow-2xl border border-line w-[min(920px,92vw)] h-[92vh] flex flex-col overflow-hidden max-md:rounded-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start gap-3 px-6 py-4 border-b border-line bg-card shrink-0 max-md:px-4 max-md:py-3">
           <div className="flex-1 min-w-0 text-sm font-semibold text-ink leading-snug line-clamp-2">{data.question}</div>
-          <button onClick={close} title={t('panel.close')} className="w-7 h-7 rounded-lg text-ink-faint hover:bg-wash hover:text-ink flex items-center justify-center transition-colors shrink-0">
+          <button onClick={close} title={t('panel.close')} className="w-7 h-7 max-md:w-10 max-md:h-10 rounded-lg text-ink-faint hover:bg-wash hover:text-ink flex items-center justify-center transition-colors shrink-0">
             <X size={16} strokeWidth={1.75} />
           </button>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto px-8 py-6">
+        <div className="flex-1 min-h-0 overflow-y-auto px-8 py-6 max-md:px-4 max-md:py-4">
           <div className="max-w-[760px] mx-auto" ref={bodyRef}>
             {reasoning && <ReasoningDisclosure text={reasoning} />}
             {data.isLoading && (!data.response || data.restreaming) ? (
@@ -175,7 +175,7 @@ export default function ResponseViewer() {
         {/* Follow-up right where you read — the answer streams back into
             this same viewer (the divergence loop never leaves the text) */}
         {canInteract && (
-          <div className="border-t border-line bg-card px-6 py-3 shrink-0">
+          <div className="border-t border-line bg-card px-6 py-3 max-md:px-4 max-md:py-2 shrink-0">
             <div className="max-w-[760px] mx-auto">
               {branchFrom && (
                 <div className="mb-2 text-xs pl-3 py-1.5 pr-2 border-l-2 border-warm bg-warm/10 rounded-r text-ink-muted flex items-start gap-1.5">

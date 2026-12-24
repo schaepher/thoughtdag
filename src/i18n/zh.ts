@@ -1554,4 +1554,8 @@ export const zh: Record<keyof typeof en, string> = {
   'tg.forkUnavailable': '该轮次不可分支',
   'tg.forked': '已创建分支',
   'toolbar.menuTurnGroups': '轮次分组',
+  'mobile.details': '详情',
+  'mobile.read': '阅读',
+  'mobile.more': '更多',
+  'mobile.nodeActions': '选中节点操作',
 };

@@ -25,6 +25,7 @@ import HeaderActions from './HeaderActions';
 import ContextChainSection from './ContextChainSection';
 import ContextOrderSection from './ContextOrderSection';
 import FollowUpInput from './FollowUpInput';
+import { useIsMobile } from '../../lib/use-mobile';
 
 // The panel does three jobs: READ (question/response), ASK (the single
 // follow-up input at the bottom), INSPECT (context chain). Everything else
@@ -36,6 +37,7 @@ export default function FocusPanel({ onFocusNode }: { onFocusNode?: (id: string)
     addAttachment, removeAttachment, toggleExcludeAttachment, setAttachmentRenderMode, getInheritedAttachments,
   } = useStore();
   const t = useT();
+  const isMobile = useIsMobile();
 
   // Selected text from the response, staged as context for the follow-up
   const [branchContext, setBranchContext] = useState('');
@@ -116,8 +118,12 @@ export default function FocusPanel({ onFocusNode }: { onFocusNode?: (id: string)
   return (
     <div
       data-focus-panel
-      className={`absolute right-3 top-3 bottom-3 z-20 bg-wash border border-line rounded-2xl shadow-xl overflow-hidden flex flex-col ${resizing ? 'select-none' : ''}`}
-      style={{ width: panelWidth, minWidth: PANEL_MIN_WIDTH, maxWidth: '70vw' }}
+      className={`${isMobile
+        ? 'fixed inset-0 z-40 rounded-none border-0'
+        : 'absolute right-3 top-3 bottom-3 z-20 rounded-2xl border border-line'} bg-wash shadow-xl overflow-hidden flex flex-col max-md:pt-[var(--tdag-safe-top)] max-md:pb-[var(--tdag-safe-bottom)] ${resizing ? 'select-none' : ''}`}
+      style={isMobile
+        ? { width: '100%', minWidth: 0, maxWidth: '100%' }
+        : { width: panelWidth, minWidth: PANEL_MIN_WIDTH, maxWidth: '70vw' }}
     >
       {/* Resize handle on the left edge */}
       <div
@@ -125,7 +131,7 @@ export default function FocusPanel({ onFocusNode }: { onFocusNode?: (id: string)
         onPointerMove={onResizePointerMove}
         onPointerUp={onResizePointerUp}
         onDoubleClick={onResizeDoubleClick}
-        className={`absolute left-0 top-0 h-full w-[8px] -ml-[3px] z-20 cursor-col-resize hover:bg-accent/20 transition-colors flex items-center justify-center ${resizing ? 'bg-accent/30' : ''}`}
+        className={`absolute left-0 top-0 h-full w-[8px] -ml-[3px] z-20 cursor-col-resize hover:bg-accent/20 transition-colors flex items-center justify-center max-md:hidden ${resizing ? 'bg-accent/30' : ''}`}
         title={t('panel.resizeTitle')}
         data-panel-resize
       >
@@ -133,14 +139,15 @@ export default function FocusPanel({ onFocusNode }: { onFocusNode?: (id: string)
         <div className={`w-[3px] h-9 rounded-full transition-colors ${resizing ? 'bg-accent' : 'bg-line-strong'}`} />
       </div>
       {/* Header: summary kicker (role · tokens · materials) + action strip */}
-      <div className="flex items-start gap-2 pl-4 pr-3 py-1.5 border-b border-line/70 shrink-0">
+      <div className="flex items-start gap-2 pl-4 pr-3 py-1.5 border-b border-line/70 shrink-0 max-md:pl-3 max-md:pr-2 max-md:py-2">
         <RoleLine data={data} inheritedRole={inheritedRole} onEdit={(initial) => setRoleEdit(initial)} />
         <div className="flex items-center gap-1 shrink-0">
           {!isViewerMode && <HeaderActions nodeId={selectedNodeId!} isLoading={data.isLoading} />}
           <button
+            data-panel-close
             onClick={() => { useUiStore.getState().setPanelOpen(false); setSelectedNodeId(null); }}
             title={t('panel.close')}
-            className="text-ink-faint hover:text-ink transition-colors shrink-0 ml-1 h-8 flex items-center"
+            className="text-ink-faint hover:text-ink transition-colors shrink-0 ml-1 h-8 max-md:w-11 max-md:h-11 max-md:justify-center flex items-center"
           >
             <X size={16} strokeWidth={1.75} />
           </button>
@@ -154,7 +161,7 @@ export default function FocusPanel({ onFocusNode }: { onFocusNode?: (id: string)
       {/* Scrollable content: one card per section */}
       <div
         ref={mainScrollRef}
-        className="flex-1 overflow-y-auto px-3 py-3 space-y-2.5"
+        className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3 py-3 space-y-2.5 max-md:px-2 max-md:py-2 max-md:space-y-2"
       >
         <AgentSessionLine data={data} />
         <HandoffLine nodeId={selectedNodeId!} data={data} />

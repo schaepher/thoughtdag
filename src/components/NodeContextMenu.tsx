@@ -47,7 +47,12 @@ export default function NodeContextMenu({ x, y, nodeId, onClose }: {
   const run = (fn: () => void) => () => { onClose(); fn(); };
 
   return createPortal((
-    <div ref={ref} className="fixed z-[70] bg-card border border-line rounded-xl shadow-lg py-1 w-[200px] animate-fade-in" style={{ left, top }}>
+    <div
+      ref={ref}
+      data-node-context-menu
+      className="tdag-context-menu fixed z-[70] bg-card border border-line rounded-xl shadow-lg py-1 w-[200px] animate-fade-in"
+      style={{ left, top }}
+    >
       {!isContent && (
         <button className={item} onClick={run(() => {
           useStore.getState().setSelectedNodeId(nodeId);

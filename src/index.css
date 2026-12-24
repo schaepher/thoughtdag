@@ -37,6 +37,11 @@
 
 :root {
   color-scheme: light;
+  /* safe-area insets for the mobile bottom dock and full-screen panel */
+  --tdag-safe-top: env(safe-area-inset-top, 0px);
+  --tdag-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --tdag-safe-left: env(safe-area-inset-left, 0px);
+  --tdag-safe-right: env(safe-area-inset-right, 0px);
   /* canvas texture (React Flow Background strokes) */
   --canvas-dot: #E8E5E0;
   --canvas-grid-fine: rgba(84, 100, 128, 0.10);
@@ -168,6 +173,7 @@
 html, body, #root {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   background: var(--color-surface);
   color: var(--color-ink);
   font-family: var(--font-sans);
@@ -723,4 +729,140 @@ body.tdag-connecting, body.tdag-connecting * {
 @keyframes tdag-flow { to { stroke-dashoffset: calc(-31px / clamp(0.15, var(--tdag-zoom, 1), 1)); } }
 @media (prefers-reduced-motion: reduce) {
   .tdag-flow-ov { animation: none; display: none; }
+}
+
+/* ── Phone layout ──────────────────────────────────────────────────
+   Below 768px the canvas controls move to a bottom dock, the node panel
+   becomes a full-screen sheet, and every overlay keeps 8px clear of the
+   viewport edge. Desktop layout is untouched. */
+@media (max-width: 767px) {
+  html, body, #root {
+    height: 100dvh;
+    overscroll-behavior: none;
+  }
+
+  /* iOS Safari zooms a focused form control under 16px. */
+  input, textarea, select { font-size: 16px; }
+
+  /* Full-screen dialogs: consistent edge padding and a shrinking panel. */
+  .fixed.inset-0:not([data-focus-panel]):not([data-material-reader]) {
+    padding:
+      max(8px, var(--tdag-safe-top))
+      max(8px, var(--tdag-safe-right))
+      max(8px, var(--tdag-safe-bottom))
+      max(8px, var(--tdag-safe-left));
+  }
+  .fixed.inset-0:not([data-focus-panel]):not([data-material-reader]) > * {
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  /* Toolbar dropdowns open above the bottom dock as sheets. */
+  .tdag-more-menu,
+  .tdag-picker-menu {
+    position: fixed !important;
+    left: 8px !important;
+    right: 8px !important;
+    top: auto !important;
+    bottom: calc(64px + var(--tdag-safe-bottom)) !important;
+    width: auto !important;
+    max-height: min(70dvh, 580px);
+    margin: 0 !important;
+    overflow-y: auto;
+    z-index: 45;
+  }
+  .tdag-more-menu button,
+  .tdag-more-menu a,
+  .tdag-picker-menu button { min-height: 40px; }
+
+  /* Floating job/toast cards clear the bottom toolbar. */
+  [data-toaster] {
+    left: 12px;
+    right: 12px;
+    bottom: calc(76px + var(--tdag-safe-bottom)) !important;
+    max-width: none;
+  }
+  [data-ladder-job] {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    bottom: calc(76px + var(--tdag-safe-bottom)) !important;
+  }
+  body:has([data-ladder-job]) [data-toaster] {
+    bottom: calc(164px + var(--tdag-safe-bottom)) !important;
+  }
+
+  /* The condense window is draggable on desktop; on a phone it is a sheet. */
+  [data-condense-dialog] {
+    left: 8px !important;
+    right: 8px !important;
+    top: auto !important;
+    bottom: calc(68px + var(--tdag-safe-bottom)) !important;
+    width: auto !important;
+    max-height: 68dvh;
+  }
+
+  /* The node context menu docks to the bottom like a phone action sheet. */
+  .tdag-context-menu {
+    left: 8px !important;
+    right: 8px !important;
+    top: auto !important;
+    bottom: calc(12px + var(--tdag-safe-bottom)) !important;
+    width: auto !important;
+    max-height: min(76dvh, 640px);
+    overflow-y: auto;
+  }
+  .tdag-context-menu button { min-height: 44px; }
+
+  /* Bottom toolbar: 40px targets, no horizontal page scroll. */
+  [data-top-toolbar] {
+    padding-bottom: calc(8px + var(--tdag-safe-bottom)) !important;
+    scrollbar-width: none;
+  }
+  [data-top-toolbar]::-webkit-scrollbar { display: none; }
+  [data-top-toolbar] button { min-height: 40px; min-width: 40px; }
+
+  /* React Flow controls and the map dock sit above the bottom toolbar. */
+  .tdag-controls-mobile {
+    bottom: calc(68px + var(--tdag-safe-bottom)) !important;
+    left: 8px !important;
+  }
+  .tdag-controls-mobile.tdag-controls-raised {
+    bottom: calc(136px + var(--tdag-safe-bottom)) !important;
+  }
+  .tdag-controls-mobile button {
+    width: 38px !important;
+    height: 38px !important;
+  }
+  [data-map-dock] {
+    bottom: calc(68px + var(--tdag-safe-bottom)) !important;
+    max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  [data-map-dock] > button {
+    padding: 0.5rem 0.8rem;
+    font-size: 0.8125rem;
+  }
+  .react-flow__minimap { display: none !important; }
+
+  /* Phone composers and section headers stay comfortable. */
+  [data-focus-panel] button,
+  [data-focus-panel] a { -webkit-tap-highlight-color: transparent; }
+  [data-focus-panel] textarea { font-size: 16px; }
+
+  /* Landing watermarks and dense desktop columns are decorative only. */
+  [data-landing] .tdag-landing-watermark { display: none; }
+
+  /* The thought-map editor stacks its columns and shrinks the poster
+     preview to phone width instead of letting a 552px canvas overflow. */
+  .tdag-tmap-text { width: 100% !important; min-height: 0 !important; }
+  .tdag-tmap-controls { width: 100% !important; height: auto !important; }
+  .tdag-tmap-preview { width: 276px !important; height: 345px !important; }
+  .tdag-tmap-preview > div { transform: scale(0.6) !important; }
+}
+
+/* On touch screens, hover-only controls must still be discoverable. */
+@media (hover: none), (pointer: coarse) {
+  [class~="opacity-0"][class*="group-hover"] { opacity: 1 !important; }
 }

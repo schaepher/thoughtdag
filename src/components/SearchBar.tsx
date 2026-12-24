@@ -91,7 +91,7 @@ export default function SearchBar({
   };
 
   return (
-    <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 w-[460px]" data-canvas-search>
+    <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 w-[460px] max-md:left-3 max-md:right-3 max-md:top-[calc(3.75rem+var(--tdag-safe-top))] max-md:w-auto max-md:translate-x-0" data-canvas-search>
       <div className="bg-card border border-line rounded-xl shadow-xl overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-2.5 transition-shadow focus-within:ring-1 focus-within:ring-accent/40">
           <Search size={15} strokeWidth={1.75} className="text-ink-faint shrink-0" />
@@ -107,7 +107,7 @@ export default function SearchBar({
               if (e.key === 'Enter' && !isImeComposing(e) && matches[cursor]) { e.preventDefault(); locate(matches[cursor]); }
             }}
             placeholder={t('search.placeholder')}
-            className="flex-1 bg-transparent text-sm text-ink placeholder-ink-faint focus:outline-none"
+            className="flex-1 min-w-0 bg-transparent text-sm text-ink placeholder-ink-faint focus:outline-none"
             data-search-input
           />
           {query && (
@@ -115,7 +115,7 @@ export default function SearchBar({
               {fmt(t('search.count'), { n: matches.length })}
             </span>
           )}
-          <button onClick={onClose} className="text-ink-faint hover:text-ink transition-colors shrink-0">
+          <button data-search-close onClick={onClose} className="text-ink-faint hover:text-ink transition-colors shrink-0 max-md:w-10 max-md:h-10 flex items-center justify-center">
             <X size={14} strokeWidth={1.75} />
           </button>
         </div>
@@ -131,7 +131,7 @@ export default function SearchBar({
                   <button
                     onClick={() => locate(m)}
                     onMouseEnter={() => setCursor(i)}
-                    className={`w-full text-left px-4 py-2 transition-colors ${i === cursor ? 'bg-accent/8' : ''} ${m.archived ? 'opacity-55' : ''}`}
+                    className={`w-full text-left px-4 py-2 max-md:py-3 transition-colors ${i === cursor ? 'bg-accent/8' : ''} ${m.archived ? 'opacity-55' : ''}`}
                     data-search-hit-row
                   >
                     <p className={`text-xs font-medium truncate flex items-center gap-1.5 ${i === cursor ? 'text-accent' : 'text-ink'}`}>

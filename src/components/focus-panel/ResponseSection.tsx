@@ -14,6 +14,7 @@ import ReasoningDisclosure from '../ui/ReasoningDisclosure';
 import { ApprovalCard, DecisionsDisclosure } from '../ui/ApprovalCard';
 import { AgentRerunButton } from '../ui/AgentRerunButton';
 import type { ThoughtData } from '../../types';
+import { useTouchTextSelection } from '../../lib/use-touch-selection';
 
 export default function ResponseSection({
   nodeId,
@@ -81,10 +82,10 @@ export default function ResponseSection({
   }, [data.isLoading, data.response, data.reasoning]);
 
   // Text selection handler
-  const handleTextSelection = useCallback((e: MouseEvent) => {
+  const handleTextSelection = useCallback((e?: MouseEvent) => {
     // Don't clear selection if clicking inside an input/textarea (branch input, etc.)
-    const target = e.target as HTMLElement;
-    if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON') {
+    const target = e?.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON')) {
       return;
     }
 
@@ -113,6 +114,7 @@ export default function ResponseSection({
     document.addEventListener('mouseup', handleTextSelection);
     return () => document.removeEventListener('mouseup', handleTextSelection);
   }, [handleTextSelection]);
+  useTouchTextSelection(handleTextSelection, !isViewerMode);
 
   // Button-triggered (see ThoughtNode): double-click stays a text gesture.
   const startEditResponse = () => {
@@ -202,7 +204,7 @@ export default function ResponseSection({
             <ReasoningDisclosure text={data.reasonings[data.responseIndex]!} />
           )}
           {data.response ? (
-            <div className="markdown-body text-sm text-ink leading-relaxed cursor-text py-1" onClick={handleExploreMarkClick}>
+            <div data-response-body className="markdown-body text-sm text-ink leading-relaxed cursor-text py-1" onClick={handleExploreMarkClick}>
               {highlightedTexts.size > 0 || exploreSpecs.length > 0 ? (
                 <HighlightedMarkdown content={data.response} highlights={highlightedTexts} exploreMarks={exploreSpecs} />
               ) : (
@@ -226,15 +228,17 @@ export default function ResponseSection({
               onMouseDown={(e) => e.preventDefault()}
             >
               <div className="flex gap-1 bg-card border border-line rounded-xl shadow-lg p-1 animate-fade-in">
-                <button
-                  onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); handleBranchFromSelection(); }}
+            <button
+              data-selection-explore
+              onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); handleBranchFromSelection(); }}
                   className="bg-accent hover:bg-accent-strong text-white text-xs px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer"
                 >
                   <GitBranch size={14} strokeWidth={1.75} className="inline" /> {t('common.explore')}
                 </button>
                 {!selectionPos.inCode && (
-                  <button
-                    onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); handleHighlight(); }}
+              <button
+                data-selection-highlight
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); handleHighlight(); }}
                     className="bg-amber-500 hover:bg-amber-400 text-white text-xs px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer"
                   >
                     <Star size={14} strokeWidth={1.75} className="inline" /> {t('common.highlight')}

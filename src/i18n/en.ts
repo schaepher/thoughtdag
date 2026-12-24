@@ -1555,4 +1555,8 @@ export const en = {
   'tg.forkUnavailable': 'This turn cannot be forked',
   'tg.forked': 'Fork created',
   'toolbar.menuTurnGroups': 'Turn groups',
+  'mobile.details': 'Details',
+  'mobile.read': 'Read',
+  'mobile.more': 'More',
+  'mobile.nodeActions': 'Selected node actions',
 } as const;

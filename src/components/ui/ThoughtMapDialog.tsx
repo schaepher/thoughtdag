@@ -385,10 +385,10 @@ export default function ThoughtMapDialog() {
 
   return createPortal((
     <div className="fixed inset-0 z-[85] bg-ink/25 backdrop-blur-[2px] flex items-center justify-center animate-fade-in" data-thought-map>
-      <div className="bg-surface rounded-2xl shadow-2xl border border-line w-[min(1128px,96vw)] max-h-[95vh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-surface rounded-2xl shadow-2xl border border-line w-[min(1128px,96vw)] max-h-[95vh] overflow-y-auto p-6 max-md:p-3" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between mb-4">
           <div className="text-sm font-semibold text-ink">{t('tmap.title')}{step === 'share' ? ` · ${t('tmap.shareStep')}` : ''}</div>
-          <button onClick={close} className="w-7 h-7 rounded-lg text-ink-faint hover:bg-wash hover:text-ink flex items-center justify-center transition-colors">
+          <button onClick={close} className="w-7 h-7 max-md:w-10 max-md:h-10 rounded-lg text-ink-faint hover:bg-wash hover:text-ink flex items-center justify-center transition-colors">
             <X size={15} strokeWidth={1.75} />
           </button>
         </div>
@@ -396,7 +396,7 @@ export default function ThoughtMapDialog() {
         {step === 'image' ? (
           <div className="flex gap-6 flex-wrap">
             {/* left: the words and the composition — where the hands live */}
-            <div className="w-[252px] shrink-0 flex flex-col gap-3" style={{ minHeight: 690 }}>
+            <div className="tdag-tmap-text w-[252px] shrink-0 flex flex-col gap-3" style={{ minHeight: 690 }}>
               <div className="text-2xs font-mono tracking-[0.18em] uppercase text-ink-faint">{t('tmap.groupText')}</div>
               <div>
                 <div className="text-2xs text-ink-faint mb-1 flex items-center justify-between">
@@ -450,7 +450,7 @@ export default function ThoughtMapDialog() {
             </div>
             {/* centre: the artifact, displayed at 1.2× (the design and the
                 export stay 460×575 underneath — the wrapper only magnifies) */}
-            <div className="shrink-0 rounded-md shadow-xl overflow-hidden" style={{ width: 552, height: 690 }}>
+            <div className="tdag-tmap-preview shrink-0 rounded-md shadow-xl overflow-hidden" style={{ width: 552, height: 690 }}>
               <div style={{ transform: 'scale(1.2)', transformOrigin: 'top left', width: 460, height: 575 }}>
                 <Artifact structure={structure} positions={positions} stats={stats}
                   title={title} subtitle={subtitle} mapLang={mapLang} paper={paper} rot={rot} tst={tst} tss={tss} tsx={tsx}
@@ -458,7 +458,7 @@ export default function ThoughtMapDialog() {
               </div>
             </div>
             {/* right: the honesty check on top, the marks below, the exit at the bottom */}
-            <div className="w-[198px] shrink-0 flex flex-col gap-2" style={{ height: 690 }}>
+            <div className="tdag-tmap-controls w-[198px] shrink-0 flex flex-col gap-2" style={{ height: 690 }}>
               <div className="rounded-sm shadow-lg overflow-hidden self-center" style={{ width: 132, height: 165 }}>
                 <div style={{ transform: 'scale(0.28695)', transformOrigin: 'top left', width: 460, height: 575 }}>
                   <Artifact structure={structure} positions={positions} stats={stats}
@@ -502,7 +502,7 @@ export default function ThoughtMapDialog() {
                 <ArrowLeft size={13} strokeWidth={1.75} /> {t('tmap.backToImage')}
               </button>
             </div>
-            <div className="flex-1 min-w-[320px] flex flex-col gap-3">
+            <div className="flex-1 min-w-[320px] max-md:min-w-0 max-md:w-full flex flex-col gap-3">
               <div>
                 <div className="text-2xs text-ink-faint mb-1 flex items-center justify-between">
                   <span>{t('tmap.caption')}</span>

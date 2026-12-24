@@ -16,6 +16,7 @@ import { NotebookView } from './NotebookView';
 import { isNotebook } from '../lib/notebook';
 import SearchToggles from './ui/SearchToggles';
 import { useReaderDock, READER_MIN_WIDTH, READER_DEFAULT_WIDTH, READER_STRIP_WIDTH, DOCK_MIN_WINDOW, type ReaderDock } from '../lib/reader-dock';
+import { useTouchTextSelection } from '../lib/use-touch-selection';
 
 // MaterialReader: the reading overlay — a VIEW onto a material node, never a
 // container. Select a passage (in the original PDF's text layer, or in the
@@ -311,6 +312,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
       setAsk({ text, page: page ? Number(page) : null, x: rect.left + rect.width / 2, y: rect.bottom, rects });
     }, 0);
   };
+  useTouchTextSelection(handleMouseUp, !isViewerMode);
 
   // ── the annotation rail: answers arrive WHERE you read. It shows one
   // thread (a question node grown from this material plus its linear
@@ -715,7 +717,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
     setBodyW(el.clientWidth);
     return () => { ro.disconnect(); if (timer) window.clearTimeout(timer); };
   }, [docked, collapsed]);
-  const pageWidth = Math.max(240, Math.min(860, (bodyW || window.innerWidth * 0.94) - 96));
+  const pageWidth = Math.max(240, Math.min(860, (bodyW || window.innerWidth * 0.94) - (window.innerWidth < 768 ? 72 : 96)));
 
   useEffect(() => {
     const el = bodyRef.current;
@@ -764,17 +766,18 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
   const fileFallbackTitle = kind === 'file' && !pdfAtt ? (attachments[0]?.name ?? '') : '';
   const numPages = doc?.numPages ?? pdfAtt?.numPages ?? htmlAtt?.numPages;
 
-  const askLeft = ask ? Math.max(180, Math.min(ask.x, window.innerWidth - 200)) : 0;
-  const askTop = ask ? Math.min(ask.y + 10, window.innerHeight - 150) : 0;
+  const askWidth = Math.min(360, window.innerWidth - 16);
+  const askLeft = ask ? Math.max(8, Math.min(ask.x - askWidth / 2, window.innerWidth - askWidth - 8)) : 0;
+  const askTop = ask ? Math.max(8, Math.min(ask.y + 10, window.innerHeight - 150)) : 0;
 
   const shownTitle = title || noteTitle || fileFallbackTitle;
-  const iconButton = 'w-7 h-7 rounded-lg text-ink-faint hover:bg-wash hover:text-ink flex items-center justify-center transition-colors shrink-0';
+  const iconButton = 'w-7 h-7 max-md:w-10 max-md:h-10 rounded-lg text-ink-faint hover:bg-wash hover:text-ink flex items-center justify-center transition-colors shrink-0';
 
   // the three faces share this body: header, reading column (+ rail), footer
   const inner = (
     <>
         {/* header */}
-        <div className="flex items-center gap-3 px-5 py-3 border-b border-line bg-card shrink-0">
+        <div className="flex flex-wrap items-center gap-3 px-5 py-3 border-b border-line bg-card shrink-0 max-md:gap-2 max-md:px-3 max-md:py-2">
           {headerIcon}
           {materials.length > 1 ? (
             <div className="relative min-w-0" data-reader-material-picker>
@@ -787,7 +790,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
                 <ChevronDown size={13} strokeWidth={1.75} className="shrink-0 text-ink-faint" />
               </button>
               {pickerOpen && (
-                <div className="absolute left-0 top-full mt-1 z-50 bg-card border border-line rounded-xl shadow-xl py-1 min-w-[240px] max-w-[420px] max-h-[50vh] overflow-y-auto">
+                <div className="absolute left-0 top-full mt-1 z-50 bg-card border border-line rounded-xl shadow-xl py-1 min-w-[240px] max-w-[420px] max-md:min-w-0 max-md:max-w-[calc(100vw-32px)] max-h-[50vh] overflow-y-auto">
                   {materials.map((m) => (
                     <button
                       key={m.id}
@@ -914,7 +917,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
 
         {/* body: document column + (optional) thread view — beside the text
             in the overlay, stacked under it in the docked column */}
-        <div className={`flex-1 min-h-0 flex ${docked ? 'flex-col' : ''}`}>
+        <div className={`flex-1 min-h-0 flex ${docked ? 'flex-col' : ''} max-md:flex-col`}>
         <div ref={bodyRef} onMouseUp={handleMouseUp} onScroll={(e) => scrollMemory.set(node.id, e.currentTarget.scrollTop)} className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-wash/60">
           {view === 'original' && pdfAtt && (
             doc && pdfjs ? (
@@ -980,7 +983,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
           )}
 
           {view === 'digest' && docAtt && (
-            <div className="max-w-[760px] mx-auto px-8 py-8">
+            <div className="max-w-[760px] mx-auto px-8 py-8 max-md:px-4 max-md:py-5">
               {digestText ? (
                 <div className="markdown-body text-[15px] text-ink leading-relaxed">
                   <DigestBody text={digestText} onJump={jumpToPage} />
@@ -1007,7 +1010,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
           )}
 
           {view === 'text' && (
-            <div className="max-w-[820px] mx-auto px-8 py-6">
+            <div className="max-w-[820px] mx-auto px-8 py-6 max-md:px-4 max-md:py-4">
               {pdfAtt && hasTextLayer === false && (
                 <div className="mb-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 leading-relaxed">
                   {t('reader.scannedHint')}
@@ -1054,7 +1057,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
             in the overlay; docked, a band under the text (the column has
             no width to spare, and the answer belongs where you read). */}
         {threadId && thread.length > 0 && (
-          <div className={docked ? 'w-full h-[42%] shrink-0 border-t border-line bg-card flex flex-col min-h-0' : 'w-[420px] shrink-0 border-l border-line bg-card flex flex-col min-h-0'} data-reader-rail data-reader-thread={docked || undefined}>
+          <div className={docked ? 'w-full h-[42%] shrink-0 border-t border-line bg-card flex flex-col min-h-0' : 'w-[420px] max-md:w-full max-md:h-[45%] max-md:border-l-0 max-md:border-t shrink-0 border-l border-line bg-card flex flex-col min-h-0'} data-reader-rail data-reader-thread={docked || undefined}>
             <div className="flex items-start gap-2 px-4 py-2.5 border-b border-line shrink-0">
               <div className="flex-1 min-w-0">
                 {thread[0].data.branchContext ? (
@@ -1128,13 +1131,13 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
         </div>
 
         {/* footer: ask about the whole material + the questions grown from it */}
-        <div className="border-t border-line bg-card px-5 py-2.5 shrink-0 flex items-center gap-2.5">
+        <div className="border-t border-line bg-card px-5 py-2.5 shrink-0 flex items-center gap-2.5 max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:pb-[calc(0.5rem+var(--tdag-safe-bottom))]">
           <input
             value={wholeDraft}
             onChange={(e) => setWholeDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !isImeComposing(e)) { e.preventDefault(); submitWhole(); } }}
             placeholder={t('reader.askWhole')}
-            className="flex-1 min-w-[200px] bg-wash text-sm text-ink rounded-lg px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent/40 placeholder-ink-faint"
+            className="flex-1 min-w-[200px] max-md:min-w-0 bg-wash text-sm text-ink rounded-lg px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent/40 placeholder-ink-faint"
             data-reader-wholeask
           />
           {/* the reader's one set of per-ask switches: every ask from here
@@ -1143,12 +1146,12 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
           <button
             onClick={submitWhole}
             disabled={!wholeDraft.trim()}
-            className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center disabled:opacity-30 transition-opacity shrink-0"
+            className="w-8 h-8 max-md:w-10 max-md:h-10 rounded-lg bg-accent text-white flex items-center justify-center disabled:opacity-30 transition-opacity shrink-0"
           >
             <Send size={14} strokeWidth={1.75} />
           </button>
           {grownChildren.length > 0 && (
-            <div className="flex flex-wrap items-center content-start gap-1.5 max-w-[45%] shrink-0 max-h-[3.75rem] overflow-y-auto" data-grown-chips>
+            <div className="flex flex-wrap items-center content-start gap-1.5 max-w-[45%] shrink-0 max-h-[3.75rem] overflow-y-auto max-md:max-w-none max-md:basis-full max-md:max-h-[4.5rem]" data-grown-chips>
               <span className="text-2xs text-ink-faint shrink-0">{fmt(t('reader.grown'), { n: grownChildren.length })}</span>
               {grownChildren.map((c) => (
                 <span
@@ -1186,7 +1189,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
   const askBar = ask && (
         <div
           className="fixed z-[95] bg-card border border-line rounded-xl shadow-xl p-2.5 w-[360px] animate-fade-in"
-          style={{ left: askLeft - 180, top: askTop }}
+          style={{ left: askLeft, top: askTop, width: askWidth }}
           data-reader-askbar
         >
           <div className="text-2xs text-ink-faint leading-snug mb-1.5 line-clamp-2 border-l-2 border-warm pl-2">
@@ -1304,7 +1307,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
   // the overlay: the reader as a focused sheet over the canvas
   return (
     <div className="fixed inset-0 z-[80] bg-ink/25 backdrop-blur-[2px] flex items-center justify-center animate-fade-in" data-material-reader>
-      <div className={`bg-surface rounded-2xl shadow-2xl border border-line ${threadId ? "w-[min(1480px,96vw)]" : "w-[min(1060px,94vw)]"} h-[93vh] flex flex-col overflow-hidden transition-all duration-200`}>
+      <div className={`bg-surface rounded-2xl shadow-2xl border border-line ${threadId ? "w-[min(1480px,96vw)]" : "w-[min(1060px,94vw)]"} h-[93vh] flex flex-col overflow-hidden transition-all duration-200 max-md:w-full max-md:h-full max-md:rounded-none max-md:border-0 max-md:pt-[var(--tdag-safe-top)]`}>
         {inner}
       </div>
       {askBar}
@@ -1500,7 +1503,7 @@ function PdfPage({ doc, pdfjs, pageNo, width, anchors, activeThreadId, onAnchorC
           </button>
         </div>
       ))}
-      <span className="absolute -left-9 top-1 text-2xs text-ink-faint font-mono select-none">p.{pageNo}</span>
+      <span className="absolute -left-9 top-1 max-md:left-2 max-md:top-2 max-md:rounded max-md:bg-card/85 max-md:px-1 text-2xs text-ink-faint font-mono select-none">p.{pageNo}</span>
       {clipMode && (
         <div
           className="absolute inset-0 cursor-crosshair"

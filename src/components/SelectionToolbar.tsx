@@ -68,8 +68,8 @@ export default function SelectionToolbar() {
     `text-xs px-3 py-1.5 rounded-lg transition-colors ${pending === a ? active : idle}`;
 
   return (
-    <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 animate-fade-in">
-      <div className="bg-card/95 backdrop-blur border border-line rounded-xl px-4 py-3 shadow-lg space-y-2">
+    <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 animate-fade-in max-md:fixed max-md:left-2 max-md:right-2 max-md:top-auto max-md:bottom-[calc(68px+var(--tdag-safe-bottom))] max-md:translate-x-0 max-md:z-30">
+      <div className="bg-card/95 backdrop-blur border border-line rounded-xl px-4 py-3 shadow-lg space-y-2 max-md:px-3 max-md:max-h-[70dvh] max-md:overflow-y-auto">
         {/* Header */}
         <div className="flex items-center gap-3">
           <span className="text-sm text-ink-muted font-medium">
@@ -195,7 +195,7 @@ export default function SelectionToolbar() {
                 if (e.key === 'Escape') { setPending(null); setInput(''); }
               }}
               placeholder={pending === 'explore' ? t('toolbar.explorePlaceholder') : t('toolbar.intentPlaceholder')}
-              className="flex-1 text-xs border border-accent/30 rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-accent bg-accent/5 min-w-[300px]"
+              className="flex-1 text-xs border border-accent/30 rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-accent bg-accent/5 min-w-[300px] max-md:min-w-0"
             />
             <button
               onClick={run}

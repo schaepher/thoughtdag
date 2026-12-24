@@ -9,6 +9,7 @@ npm run dev      # Vite 前端 (默认 5173)
 npm run server   # LLM 代理 server.mjs (端口 3001，前端默认指向它)
 npm run build    # tsc -b && vite build
 npm run smoke    # scripts/smoke.mjs 冒烟测试
+npm run test:mobile  # 手机断点布局回归（需先 npm run dev）
 npm run lint
 ```
 
@@ -28,3 +29,9 @@ npm run lint
 - 布局必须遵守箭头（上下文流）顺序，同一对话链节点竖向对齐——这是用户明确要求过的行为，改布局逻辑时不要破坏。
 - 与用户交流用中文；代码标识符和注释保持英文。
 - UI 文案（i18n、tooltip、toast、placeholder）不出现第三方品牌名。功能性标识除外：环境变量名、导入格式的身份（如 ChatGPT 导出文件）、实际数据源（arXiv、Semantic Scholar）。举例、推荐、宣传式的品牌提及一律用通称（"外部 OCR 工具""其他助手"）或扩展名（.docx）替代。
+
+## 手机适配
+
+- 断点 767px；样式用 `max-md:` / CSS media query，需要 JS 分支时用 `useIsMobile`（`src/lib/use-mobile.ts`）。定位卡片时用 `phoneNodeZoom`，避免 520px 宽的节点在手机视口溢出。
+- 画布工具栏在手机端变成底部 dock，节点面板是全屏 sheet，选中节点时底部出现「详情 / 更多」操作条（右键菜单的手机替代）；触屏长按选字用 `useTouchTextSelection`。
+- 手机改动不影响桌面布局：新增手机样式优先放在 `src/index.css` 的手机媒体查询或带 `max-md:` 的类里；`npm run test:mobile` 同时验证 390/360 两种宽度与桌面布局。
