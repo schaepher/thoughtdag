@@ -715,6 +715,14 @@ app.get(/^\/api\/roots(\/.*)?$/, async (req, res) => {
   const handled = await localRequire('./runtime/sessions-fs.cjs').handleSessions(req, res, req.path.replace(/^\/api/, ''));
   if (!handled) res.status(404).json({ error: 'not found' });
 });
+// DSH's durable sessions: the atlas bridge reads /disksessions (list, head,
+// whole log) and /sessions for live ones. The local server has no live DSH
+// store, so that list is empty; the durable walker is shared with the plugin.
+app.get(/^\/api\/disksessions(\/.*)?$/, async (req, res) => {
+  const handled = await localRequire('./runtime/dsh-sessions.cjs').handleDshSessions(req, res, req.path.replace(/^\/api/, ''));
+  if (!handled) res.status(404).json({ error: 'not found' });
+});
+app.get('/api/sessions', (_req, res) => { res.json({ sessions: [] }); });
 
 // PDF text extraction (pdfjs-dist) + page rendering (pdftoppm/poppler)
 app.post('/api/pdf-extract', async (req, res) => {

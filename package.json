@@ -31,6 +31,7 @@
     "test:turn-context": "node scripts/test-turn-context.mjs",
     "test:thinking": "node scripts/test-thinking.mjs",
     "test:harness-workspace": "node scripts/test-harness-workspace.mjs",
+    "test:dsh-sessions": "node scripts/test-dsh-sessions.mjs",
     "test:agent-launch": "node --test scripts/test-agent-launch.mjs",
     "test:codex-session-atlas": "node --test scripts/test-codex-session-atlas.mjs",
     "test:claude-fork": "node scripts/test-claude-fork.mjs",
