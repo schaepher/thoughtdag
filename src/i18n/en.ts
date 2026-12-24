@@ -276,6 +276,8 @@ export const en = {
   'thinking.cancel': 'Cancel',
   'agent.effortTitle': 'The effort this turn actually ran at, as the runtime itself recorded it',
   'agent.trace': 'The agent is doing',
+  'agent.sessionId': 'Session ID',
+  'agent.copySessionId': 'Copy session ID',
   'agent.openInTerminal': 'Open this session in the terminal',
   'agent.cwd': 'Working directory',
   'agent.cwdWorkspace': 'Canvas workspace',

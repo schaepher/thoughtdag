@@ -276,6 +276,8 @@ export const zh: Record<keyof typeof en, string> = {
   'thinking.cancel': '取消',
   'agent.effortTitle': '这一轮实际使用的思考强度，来自运行时自己的记录',
   'agent.trace': 'Agent 正在做',
+  'agent.sessionId': '会话 ID',
+  'agent.copySessionId': '复制会话 ID',
   'agent.openInTerminal': '在终端打开这个会话',
   'agent.cwd': '工作目录',
   'agent.cwdWorkspace': '画布工作区',
