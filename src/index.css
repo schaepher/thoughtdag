@@ -856,6 +856,8 @@ body.tdag-connecting, body.tdag-connecting * {
   [data-focus-panel] button,
   [data-focus-panel] a { -webkit-tap-highlight-color: transparent; }
   [data-focus-panel] textarea { font-size: 16px; }
+  .tdag-composer-input { scrollbar-width: none; }
+  .tdag-composer-input::-webkit-scrollbar { display: none; }
 
   /* Landing watermarks and dense desktop columns are decorative only. */
   [data-landing] .tdag-landing-watermark { display: none; }

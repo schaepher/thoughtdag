@@ -57,18 +57,19 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
     return () => window.removeEventListener('mousedown', handler);
   }, [menuOpen]);
 
-  const iconBtn = 'text-ink-faint hover:text-ink hover:bg-line/50 rounded-lg w-8 h-8 max-md:w-10 max-md:h-10 flex items-center justify-center transition-colors';
+  const iconBtn = 'text-ink-faint hover:text-ink hover:bg-line/50 rounded-lg w-8 h-8 max-md:w-auto max-md:h-10 max-md:px-3 max-md:gap-1.5 max-md:text-xs max-md:font-medium flex items-center justify-center transition-colors';
   const menuItem = 'w-full text-left px-3 py-2 text-xs text-ink-muted hover:bg-wash transition-colors flex items-center gap-2';
 
   return (
-    <div className="relative flex items-center gap-1 shrink-0">
+    <div className="relative flex items-center gap-1 shrink-0 max-md:w-full max-md:flex-wrap max-md:gap-2">
       {isLoading ? (
         <button
           onClick={() => stopGeneration(nodeId)}
           title={t('actions.stop')}
-          className="text-white bg-red-500 hover:bg-red-600 rounded-lg w-8 h-8 flex items-center justify-center transition-colors"
+          className="text-white bg-red-500 hover:bg-red-600 rounded-lg w-8 h-8 max-md:w-auto max-md:h-10 max-md:px-3 max-md:gap-1.5 max-md:text-xs max-md:font-medium flex items-center justify-center transition-colors"
         >
           <Square size={12} strokeWidth={1.75} fill="currentColor" />
+          <span className="md:hidden">{t('actions.stop')}</span>
         </button>
       ) : (
         <button
@@ -78,22 +79,27 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
           className={`${iconBtn} disabled:opacity-25 disabled:cursor-not-allowed`}
         >
           <RefreshCw size={16} strokeWidth={1.75} className={isLoading ? 'animate-spin' : ''} />
+          <span className="md:hidden">{t('common.regenerate')}</span>
         </button>
       )}
       <button
         onClick={() => setArchived([nodeId], !isArchived)}
         title={isArchived ? t('archive.restoreTitle') : t('archive.title')}
-        className={isArchived ? 'text-amber-600 bg-amber-500/10 rounded-lg w-8 h-8 flex items-center justify-center' : iconBtn}
+        className={isArchived
+          ? 'text-amber-600 bg-amber-500/10 rounded-lg w-8 h-8 max-md:w-auto max-md:h-10 max-md:px-3 max-md:gap-1.5 max-md:text-xs max-md:font-medium flex items-center justify-center transition-colors'
+          : iconBtn}
       >
         {isArchived ? <ArchiveRestore size={16} strokeWidth={1.75} /> : <Archive size={16} strokeWidth={1.75} />}
+        <span className="md:hidden">{isArchived ? t('archive.restore') : t('archive.label')}</span>
       </button>
       <div className="max-md:hidden">
         <ModelPicker compact value={nodeModel} onChange={(m) => setNodeModel(nodeId, m)} />
       </div>
 
-      <div ref={menuRef} className="relative">
+      <div ref={menuRef} className="relative max-md:ml-auto">
         <button onClick={() => setMenuOpen((v) => !v)} title={t('panel.more')} className={`${iconBtn} ${menuOpen ? 'bg-line/50 text-ink' : ''}`}>
           <Ellipsis size={17} strokeWidth={1.75} />
+          <span className="md:hidden">{t('mobile.more')}</span>
         </button>
         {menuOpen && (
           <div className="absolute right-0 top-full mt-1 bg-card border border-line rounded-xl shadow-lg py-1 w-[210px] z-30 animate-fade-in">

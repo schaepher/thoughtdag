@@ -159,6 +159,15 @@ async function phoneFlow(width, height) {
   check(`[${tag}] node panel does not scroll horizontally`, await page.locator('[data-focus-panel]').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
   const closeBox = await page.locator('[data-panel-close]').boundingBox();
   check(`[${tag}] panel close is touch sized`, closeBox && closeBox.width >= 40 && closeBox.height >= 40, JSON.stringify(bounds(closeBox)));
+  const panelActionsBox = await page.locator('[data-panel-actions]').boundingBox();
+  check(`[${tag}] panel actions move below the role row`, panelActionsBox && closeBox && panelActionsBox.y >= closeBox.y + closeBox.height - 1, JSON.stringify(bounds(panelActionsBox)));
+  const panelActionText = await page.locator('[data-panel-actions]').innerText();
+  check(`[${tag}] panel actions keep readable labels on phone`, panelActionText.includes('重新生成') && panelActionText.includes('归档') && panelActionText.includes('更多'), panelActionText.replace(/\n/g, ' / '));
+  const composerBox = await page.locator('[data-followup-composer]').boundingBox();
+  const composerInputBox = await page.locator('[data-followup-composer] textarea').first().boundingBox();
+  const composerActionsBox = await page.locator('[data-composer-actions]').boundingBox();
+  check(`[${tag}] composer input owns the full first row`, composerBox && composerInputBox && composerInputBox.width >= composerBox.width * 0.75, JSON.stringify({ composer: bounds(composerBox), input: bounds(composerInputBox) }));
+  check(`[${tag}] composer actions sit on their own row`, composerInputBox && composerActionsBox && composerActionsBox.y >= composerInputBox.y + composerInputBox.height - 1, JSON.stringify({ input: bounds(composerInputBox), actions: bounds(composerActionsBox) }));
   check(`[${tag}] opening the panel does not focus the composer`, await page.evaluate(() => document.activeElement?.tagName !== 'TEXTAREA'));
   await page.evaluate(() => {
     const panel = document.querySelector('[data-focus-panel]');

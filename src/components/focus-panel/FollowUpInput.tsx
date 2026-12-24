@@ -190,7 +190,8 @@ export default function FollowUpInput({
 
       <MentionSurface m={mention} text={continueInput} setText={setContinueInput} />
       <div
-        className="flex items-end gap-2 bg-wash rounded-xl px-4 py-2.5 transition-shadow focus-within:ring-1 focus-within:ring-accent/40"
+        data-followup-composer
+        className="flex flex-wrap items-end gap-2 bg-wash rounded-xl px-4 py-2.5 transition-shadow focus-within:ring-1 focus-within:ring-accent/40 md:flex-nowrap max-md:px-3"
         onDrop={(e) => { e.preventDefault(); e.stopPropagation(); void addFiles(e.dataTransfer.files); }}
         onDragOver={(e) => e.preventDefault()}
       >
@@ -209,7 +210,7 @@ export default function FollowUpInput({
             }
           }}
           placeholder={t('common.followUp')}
-          className="flex-1 min-w-0 bg-transparent text-sm text-ink placeholder-ink-faint focus:outline-none resize-none leading-relaxed max-h-[160px] overflow-y-auto"
+          className="tdag-composer-input w-full min-w-0 bg-transparent text-sm text-ink placeholder-ink-faint focus:outline-none resize-none leading-relaxed max-h-[160px] overflow-y-auto md:w-auto md:flex-1"
           onPaste={(e) => {
             // TEXT WINS: Office copies carry text plus a bitmap of the
             // selection — only image-only clipboards become attachments.
@@ -220,22 +221,24 @@ export default function FollowUpInput({
         />
         <input ref={fileRef} type="file" accept={FILE_INPUT_ACCEPT} multiple className="hidden"
           onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ''; }} />
-        <SearchToggles />
-        <ThinkingChip iconOnly modelHint={nodes.find((n) => n.id === nodeId)?.data.model} />
-        <button
-          onClick={() => fileRef.current?.click()}
-          title={t('followup.attach')}
-          className="text-ink-faint hover:text-accent transition-colors shrink-0 rounded-full w-8 h-8 max-md:w-10 max-md:h-10 flex items-center justify-center hover:bg-line"
-        >
-          <Paperclip size={16} strokeWidth={1.75} />
-        </button>
-        <button
-          onClick={submit}
-          disabled={!continueInput.trim()}
-          className="text-ink-faint hover:text-accent disabled:opacity-30 disabled:hover:text-ink-faint transition-colors shrink-0 rounded-full w-7 h-7 max-md:w-10 max-md:h-10 flex items-center justify-center hover:bg-line"
-        >
-          <Send size={18} strokeWidth={1.75} />
-        </button>
+        <div data-composer-actions className="flex flex-wrap items-center gap-1 w-full min-w-0 md:w-auto md:shrink-0 md:flex-nowrap">
+          <SearchToggles />
+          <ThinkingChip iconOnly modelHint={nodes.find((n) => n.id === nodeId)?.data.model} />
+          <button
+            onClick={() => fileRef.current?.click()}
+            title={t('followup.attach')}
+            className="text-ink-faint hover:text-accent transition-colors shrink-0 rounded-full w-8 h-8 max-md:w-10 max-md:h-10 flex items-center justify-center hover:bg-line"
+          >
+            <Paperclip size={16} strokeWidth={1.75} />
+          </button>
+          <button
+            onClick={submit}
+            disabled={!continueInput.trim()}
+            className="text-ink-faint hover:text-accent disabled:opacity-30 disabled:hover:text-ink-faint transition-colors shrink-0 rounded-full w-7 h-7 max-md:w-10 max-md:h-10 max-md:ml-auto max-md:bg-accent max-md:text-white max-md:disabled:bg-transparent max-md:disabled:text-ink-faint flex items-center justify-center hover:bg-line"
+          >
+            <Send size={18} strokeWidth={1.75} />
+          </button>
+        </div>
       </div>
       <div className="flex gap-4 mt-1.5 px-1">
         <label className="flex items-center gap-2 text-xs text-ink-muted cursor-pointer select-none">

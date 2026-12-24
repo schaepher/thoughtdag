@@ -139,19 +139,26 @@ export default function FocusPanel({ onFocusNode }: { onFocusNode?: (id: string)
         <div className={`w-[3px] h-9 rounded-full transition-colors ${resizing ? 'bg-accent' : 'bg-line-strong'}`} />
       </div>
       {/* Header: summary kicker (role · tokens · materials) + action strip */}
-      <div className="flex items-start gap-2 pl-4 pr-3 py-1.5 border-b border-line/70 shrink-0 max-md:pl-3 max-md:pr-2 max-md:py-2">
-        <RoleLine data={data} inheritedRole={inheritedRole} onEdit={(initial) => setRoleEdit(initial)} />
-        <div className="flex items-center gap-1 shrink-0">
-          {!isViewerMode && <HeaderActions nodeId={selectedNodeId!} isLoading={data.isLoading} />}
-          <button
-            data-panel-close
-            onClick={() => { useUiStore.getState().setPanelOpen(false); setSelectedNodeId(null); }}
-            title={t('panel.close')}
-            className="text-ink-faint hover:text-ink transition-colors shrink-0 ml-1 h-8 max-md:w-11 max-md:h-11 max-md:justify-center flex items-center"
-          >
-            <X size={16} strokeWidth={1.75} />
-          </button>
+      <div className="flex items-start gap-2 pl-4 pr-3 py-1.5 border-b border-line/70 shrink-0 max-md:flex-wrap max-md:pl-3 max-md:pr-2 max-md:py-2">
+        <div className="flex min-w-0 flex-1 max-md:basis-[calc(100%-3.25rem)] max-md:self-center">
+          <RoleLine data={data} inheritedRole={inheritedRole} onEdit={(initial) => setRoleEdit(initial)} />
         </div>
+        {!isViewerMode && (
+          <div
+            data-panel-actions
+            className="flex items-center gap-1 shrink-0 max-md:order-3 max-md:basis-full max-md:pt-1"
+          >
+            <HeaderActions nodeId={selectedNodeId!} isLoading={data.isLoading} />
+          </div>
+        )}
+        <button
+          data-panel-close
+          onClick={() => { useUiStore.getState().setPanelOpen(false); setSelectedNodeId(null); }}
+          title={t('panel.close')}
+          className="text-ink-faint hover:text-ink transition-colors shrink-0 ml-1 h-8 max-md:order-2 max-md:ml-0 max-md:w-11 max-md:h-11 max-md:justify-center flex items-center"
+        >
+          <X size={16} strokeWidth={1.75} />
+        </button>
       </div>
       {/* the role editor: a full-width strip under the header, the whole panel's width for the text and the presets */}
       {roleEdit !== null && !isViewerMode && (
