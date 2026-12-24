@@ -24,13 +24,25 @@ const starts = __STARTS__;
 const catalogFile = __CATALOG__;
 const sessionRoot = path.join(process.env.DSH_HOME, 'sessions');
 const log = (o) => fs.appendFileSync(logFile, JSON.stringify(o) + '\\n');
-fs.appendFileSync(starts, JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), guard: process.env.DSH_PERMISSION_MODE ?? null }) + '\\n');
 const args = process.argv.slice(2);
+fs.appendFileSync(starts, JSON.stringify({
+  pid: process.pid, argv: args,
+  guard: process.env.DSH_PERMISSION_MODE ?? null,
+  preset: process.env.THOUGHTDAG_DSH_PERMISSION ?? null,
+  bridge: !!process.env.THOUGHTDAG_DSH_BRIDGE_URL,
+  fork: !!process.env.THOUGHTDAG_DSH_FORK,
+}) + '\\n');
 assert.equal(args[0], '--profile');
 assert.equal(args[1], 'acp');
 assert.equal(args[2], '--patch');
-assert.ok(fs.existsSync(args[3]), 'the progress-updates patch is shipped');
-assert.equal(args.length, 4);
+assert.ok(fs.existsSync(args[3]), 'the runtime patch is shipped');
+if (args.length > 4) {
+  assert.equal(args[4], '--patch');
+  assert.ok(fs.existsSync(args[5]), 'the auto-review patch is shipped');
+  assert.equal(args.length, 6);
+}
+const forkSpec = process.env.THOUGHTDAG_DSH_FORK ? JSON.parse(process.env.THOUGHTDAG_DSH_FORK) : null;
+const renameSpec = process.env.THOUGHTDAG_DSH_RENAME ? JSON.parse(process.env.THOUGHTDAG_DSH_RENAME) : null;
 let model = '["deepseek-official","deepseek-v4-flash"]';
 let effort = 'high';
 let sessionNewCount = 0;
@@ -54,8 +66,16 @@ const sessionFile = (cwd, id) => {
   const dir = path.join(sessionRoot, 'workspace', id);
   fs.mkdirSync(dir, { recursive: true });
   const header = JSON.stringify({ type: 'session', id, cwd, createdAt: 1 }) + '\\n';
-  fs.writeFileSync(path.join(dir, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync(Buffer.from(header)));
+  const title = JSON.stringify({ type: 'session/title', seq: 1, time: 2, data: { title: 'Test session' } }) + '\\n';
+  fs.writeFileSync(path.join(dir, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync(Buffer.from(header + title)));
 };
+if (forkSpec) {
+  const list = readCatalog();
+  list.push({ sessionId: 'session-forked-fake', cwd: '/fake/fork' });
+  writeCatalog(list);
+  sessionFile('/fake/fork', 'session-forked-fake');
+  fs.writeFileSync(forkSpec.out, JSON.stringify({ ok: true, sessionId: 'session-forked-fake' }));
+}
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\\n');
 let nextServerId = 1000;
 const pending = new Map();
@@ -98,6 +118,9 @@ rl.on('line', (line) => {
     log({ method, params });
     if (!readCatalog().some((s) => s.sessionId === params.sessionId)) { error(id, 'session is not resumable: ' + params.sessionId); return; }
     reply(id, { configOptions: options() });
+    if (renameSpec && renameSpec.sessionId === params.sessionId) {
+      fs.writeFileSync(renameSpec.out, JSON.stringify({ ok: true, title: renameSpec.title + '!' }));
+    }
     return;
   }
   if (method === 'session/set_config_option') {
@@ -117,6 +140,19 @@ rl.on('line', (line) => {
     }
     void (async () => {
       if (text.includes('FAIL')) { error(id, 'the model call failed'); return; }
+    const bridge = process.env.THOUGHTDAG_DSH_BRIDGE_URL;
+    if (bridge && text.includes('ASK')) {
+      const response = await fetch(bridge + '/question', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.THOUGHTDAG_DSH_BRIDGE_TOKEN },
+        body: JSON.stringify({ sessionId: params.sessionId, questions: [{ id: 'q1', question: 'Proceed?', header: 'Confirm', options: [{ label: 'Yes' }, { label: 'No' }] }] }),
+      });
+      const answer = await response.json();
+      log({ questionAnswer: answer });
+      send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: 'm-ask', content: { type: 'text', text: 'asked: ' + JSON.stringify(answer) } } } });
+      reply(id, { stopReason: 'end_turn' });
+      return;
+    }
       send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_thought_chunk', messageId: 'm1', content: { type: 'text', text: 'thinking' } } } });
       send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'checking' } } } });
       send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: 'bash', kind: 'other', status: 'in_progress', rawInput: { command: 'echo hi' } } } });
@@ -310,6 +346,59 @@ test('abort cancels the in-flight prompt', { timeout: 20000 }, async (t) => {
   const done = await waitFor(events, (p) => p.event.type === 'run_end');
   assert.equal(done.event.how, 'aborted');
   assert.ok(requests().some((r) => r.method === 'session/cancel'));
+});
+
+test('a DSH user question becomes a canvas form and its answer reaches the agent', { timeout: 20000 }, async (t) => {
+  const { runtime, work, requests } = fixture(t);
+  const events = [];
+  const runId = await runtime.run({ cwd: work, prompt: 'ASK me' }, (payload) => events.push(payload));
+  const asked = await waitFor(events, (p) => p.event.type === 'question');
+  assert.equal(asked.event.kind, 'form');
+  assert.equal(asked.event.questions[0].id, 'q1');
+  assert.equal(asked.event.questions[0].options[1].label, 'No');
+  assert.equal(asked.event.questions[0].custom, true);
+  assert.equal(runtime.answer(runId, asked.event.id, { answers: [{ id: 'q1', selected: ['Yes'] }] }), true);
+  const done = await waitFor(events, (p) => p.event.type === 'run_end');
+  assert.equal(done.event.how, 'end');
+  assert.match(done.event.text, /asked:/);
+  const recorded = requests().find((r) => r.questionAnswer);
+  assert.deepEqual(recorded.questionAnswer, { answers: [{ id: 'q1', selected: ['Yes'] }] });
+  const answered = events.find((p) => p.event.type === 'question_answered');
+  assert.equal(answered.event.outcome, 'answered');
+  assert.match(answered.event.value, /Yes/);
+});
+
+test('guard auto mounts Auto review and asks the plugin for the auto preset', { timeout: 20000 }, async (t) => {
+  const { runtime, work, startsList } = fixture(t);
+  mkdirSync(join(work, '.thoughtdag'), { recursive: true });
+  writeFileSync(join(work, '.thoughtdag', 'guard.json'), JSON.stringify({ mode: 'auto', allow: [] }));
+  await runWith(runtime, { cwd: work, prompt: 'hello' });
+  const started = startsList()[0];
+  assert.equal(started.preset, 'auto');
+  assert.equal(started.guard, 'workspace-write');
+  assert.equal(started.argv.filter((x) => x === '--patch').length, 2, 'runtime + auto-review patches');
+  assert.match(started.argv[5], /dsh-auto-review\.patch\.yml$/);
+});
+
+test('a fork runs through the bridge in the child session', { timeout: 20000 }, async (t) => {
+  const { runtime, work, startsList, requests } = fixture(t);
+  const { events } = await runWith(runtime, { cwd: work, prompt: 'hello', sessionId: 'session-parent-1', forkEntryId: 'entry-1' });
+  const session = events.find((p) => p.event.type === 'session');
+  assert.equal(session.event.sessionId, 'session-forked-fake');
+  assert.equal(startsList()[0].fork, true);
+  assert.ok(requests().some((r) => r.method === 'session/resume' && r.params.sessionId === 'session-forked-fake'));
+  assert.equal(requests().some((r) => r.method === 'session/resume' && r.params.sessionId === 'session-parent-1'), false);
+});
+
+test('a DSH session title is read from the log and renamed through a resumed session', { timeout: 20000 }, async (t) => {
+  const { runtime, work } = fixture(t);
+  const first = await runWith(runtime, { cwd: work, prompt: 'hello' });
+  const sessionId = first.events.find((p) => p.event.type === 'session').event.sessionId;
+  const meta = await runtime.threadMeta(sessionId);
+  assert.equal(meta.sessionId, sessionId);
+  assert.equal(meta.name, 'Test session');
+  const renamed = await runtime.setThreadName(sessionId, 'Renamed by the canvas');
+  assert.equal(renamed.name, 'Renamed by the canvas!');
 });
 
 test('a failed prompt becomes run_error and still closes the turn', { timeout: 20000 }, async (t) => {

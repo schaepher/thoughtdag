@@ -146,6 +146,9 @@ interface DesktopAgentsBridge {
   guardWrite(cwd: string, config: { mode: 'ask' | 'auto' | 'allow'; allow: string[] }): Promise<boolean>;
   /** the canvas's materials written under <cwd>/.thoughtdag/materials */
   writeMaterials(cwd: string, files: { name: string; content: string; encoding?: 'utf8' | 'base64' }[]): Promise<{ dir: string | null; written: string[] }>;
+  /** DSH session title, read from its session log / written through a resumed session. */
+  dshSessionMeta?(sessionId: string): Promise<{ sessionId?: string; name?: string | null; cwd?: string | null } | null>;
+  dshSessionName?(sessionId: string, name: string, cwd?: string | null): Promise<{ ok: boolean; error?: string; sessionId?: string; name?: string }>;
   /** the local backup, written by the HOST instead of the browser.
    *
    *  The File System Access API is a browser capability: it needs a handle,

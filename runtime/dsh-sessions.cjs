@@ -135,6 +135,33 @@ async function listDiskSessions(home = dshHome()) {
 const findSession = async (home, name) =>
   (await findSessionFiles(home)).find((f) => f.sessionDir === name || f.sessionDir.startsWith(name));
 
+/** The latest session/title event in a log: a rename appends a new title at
+ *  the end, while the first title sits in the head. Decode frames from the
+ *  tail and stop as soon as one carries a title; fall back to null so the
+ *  caller can use the cheap head reader. */
+async function readLastTitle(logPath) {
+  try {
+    const raw = await readFile(logPath);
+    const { frames } = zstdFrames.scanZstdFrames(raw);
+    let tail = '';
+    for (let i = frames.length - 1; i >= 0; i--) {
+      let part;
+      try { part = zstdDecompressSync(raw.subarray(frames[i].start, frames[i].end)).toString('utf8'); } catch { break; }
+      tail = part + tail;
+      if (tail.includes('"type":"session/title"')) {
+        for (const line of tail.split('\n').reverse()) {
+          try {
+            const event = JSON.parse(line);
+            if (event.type === 'session/title' && typeof event.data?.title === 'string') return event.data.title;
+          } catch { /* partial tail line */ }
+        }
+      }
+      if (tail.length > 2 * 1024 * 1024) break;
+    }
+    return null;
+  } catch { return null; }
+}
+
 /** The newest session log for one session id, walking the store fresh: a
  *  session created a moment ago must not hide behind the two-second memo. */
 const findSessionFile = async (home, name) => (await walkSessionDirs(home)).find((f) => f.sessionDir === name) ?? null;
@@ -186,5 +213,6 @@ module.exports = {
   listDiskSessions,
   findSession,
   findSessionFile,
+  readLastTitle,
   handleDshSessions,
 };

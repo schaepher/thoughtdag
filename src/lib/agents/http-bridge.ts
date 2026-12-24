@@ -71,6 +71,21 @@ export async function installAgentsHttpBridge(apiBase: string): Promise<boolean>
     pickCwd: () => pickThroughHarness(),
     guardWrite: async (cwd, config) => (await post<{ ok: boolean }>('/agents/guard', { cwd, config })).ok,
     writeMaterials: async (cwd, files) => post('/agents/materials', { cwd, files }),
+    ...(Object.prototype.hasOwnProperty.call(available, 'dsh') ? {
+      dshSessionMeta: async (sessionId: string) => {
+        const r = await fetch(api + '/agents/dsh/session-meta?sessionId=' + encodeURIComponent(sessionId), { credentials: 'same-origin' });
+        if (!r.ok) return null;
+        const j = await r.json().catch(() => null) as { session?: { sessionId?: string; name?: string | null; cwd?: string | null } | null } | null;
+        return j?.session ?? null;
+      },
+      dshSessionName: async (sessionId: string, name: string, cwd?: string | null) => {
+        try {
+          return await post<{ ok: boolean; error?: string; sessionId?: string; name?: string }>('/agents/dsh/session-name', { sessionId, name, ...(cwd ? { cwd } : {}) });
+        } catch (e) {
+          return { ok: false, error: e instanceof Error ? e.message : String(e) };
+        }
+      },
+    } : {}),
     // the host writes the backup file (#66). Inside the harness frame the
     // canvas has no directory handle — Chromium's picker never returns there
     // on Windows — so the backup keeps a plain path string and the host does

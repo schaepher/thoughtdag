@@ -107,6 +107,26 @@ function createAgentsHttp({ workspaceRoot = path.join(os.homedir(), '.thoughtdag
           return json(res, 400, { ok: false, error: e instanceof Error ? e.message : String(e) }), true;
         }
       }
+      // DSH's title lives in its session log; the runtime reads it and
+      // writes it through a DSH bridge plugin on the resumed session.
+      if (p === '/agents/dsh/session-meta' && method === 'GET') {
+        if (!factories.dsh) return json(res, 404, { error: 'dsh runtime is not mounted' }), true;
+        const sessionId = url.searchParams.get('sessionId') ?? '';
+        const session = await runtime('dsh').threadMeta(sessionId).catch(() => null);
+        return json(res, 200, { session }), true;
+      }
+      if (p === '/agents/dsh/session-name' && method === 'POST') {
+        if (!factories.dsh) return json(res, 404, { error: 'dsh runtime is not mounted' }), true;
+        const sessionId = String(body?.sessionId ?? '');
+        const name = String(body?.name ?? '');
+        const cwd = typeof body?.cwd === 'string' && body.cwd ? body.cwd : undefined;
+        try {
+          const result = await runtime('dsh').setThreadName(sessionId, name, cwd);
+          return json(res, 200, { ok: true, sessionId: result.sessionId, name: result.name }), true;
+        } catch (e) {
+          return json(res, 400, { ok: false, error: e instanceof Error ? e.message : String(e) }), true;
+        }
+      }
       return false;
     } catch (e) {
       json(res, 500, { error: e instanceof Error ? e.message : String(e) });

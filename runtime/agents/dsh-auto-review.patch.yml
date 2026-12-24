@@ -1,0 +1,5 @@
+# Mounted only for a canvas turn whose guard mode is auto: it contributes the
+# shipped Auto review permission preset and its per-call reviewer.
+- insert:
+    - id: auto-review
+      name: '@deepseek-ai/dsh-experimental-auto-review'

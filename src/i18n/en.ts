@@ -331,6 +331,7 @@ export const en = {
   'agent.permAutoClaude': 'Its auto mode judges each step and asks only about the ones it holds risky.',
   'agent.permAutoCodex': 'Steps that leave the sandbox go to its auto review first; you are asked about the ones it turns down.',
   'agent.permAutoHarness': 'Harness\'s auto review judges each step; you are asked about the ones it turns down. Applies to the turns the canvas starts.',
+  'agent.permAutoDsh': 'DeepSeek Harness\'s auto review judges each step; you are asked about the ones it turns down.',
   'agent.permAutoHarnessOff': 'Harness\'s auto review is off. Turn it on in the Plugins page of Harness\'s sidebar.',
   'agent.permAutoNone': 'This agent has no auto review; it runs as Ask.',
   'agent.permAllowHint': 'Nothing is asked; the agent may do anything. Switch back any time.',

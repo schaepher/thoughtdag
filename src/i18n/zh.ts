@@ -331,6 +331,7 @@ export const zh: Record<keyof typeof en, string> = {
   'agent.permAutoClaude': '由它的自动模式判断每一步，判断有风险的才问你。',
   'agent.permAutoCodex': '要越出沙箱时先交给它的自动审查，被拒绝的才问你。',
   'agent.permAutoHarness': '由 Harness 的自动审查判断每一步，被拒绝的才问你。只在画布发起的这一轮生效。',
+  'agent.permAutoDsh': 'DeepSeek Harness 的自动审查判断每一步，被拒绝的才问你。',
   'agent.permAutoHarnessOff': 'Harness 还没开启自动审查。在 Harness 侧栏的「插件」页开启后可用。',
   'agent.permAutoNone': '这个 Agent 没有自动审查，按「每次询问」处理。',
   'agent.permAllowHint': '不再询问，Agent 可以执行任何操作。随时可以切回。',

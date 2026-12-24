@@ -100,7 +100,7 @@ const askedAt = async (parents, opts = {}) => {
 let r = await askedAt(['D']);
 ok('off the tail: continues the DSH session by id', r?.continue === true && r.sessionId === S && !r.sessionPath && !r.forkEntryId && r.cwd === CWD, JSON.stringify(r));
 r = await askedAt(['B']);
-ok('off an earlier turn: a fresh session, no fork', !!r && r.cwd === CWD && !r.sessionPath && !r.sessionId && !r.continue && !r.forkEntryId, JSON.stringify(r));
+ok('off an earlier turn: forks the DSH session at that turn', r?.continue === true && r.sessionId === S && r.forkEntryId === 'b-1' && !r.sessionPath && r.cwd === CWD, JSON.stringify(r));
 r = await askedAt(['D'], { ledger: false });
 ok('without a ledger a tail is not guessed', !!r && !r.sessionId && !r.sessionPath, JSON.stringify(r));
 const own = { id: 'P', data: { question: 'p', response: 'p', agentSession: { runtime: 'dsh', sessionId: S, sessionFile: null, cwd: CWD, continued: true }, importSource: { runner: 'dsh', sessionId: S, itemIds: ['u'], cwd: CWD } } };

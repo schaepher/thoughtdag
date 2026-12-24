@@ -27,36 +27,55 @@ export default function AgentSessionLine({ data }: { data: ThoughtData }) {
   const canPin = !!window.desktopAgents && !!activeId && chosen !== cwd && !isOwnWorkspace;
   const short = cwd ? cwd.split('/').filter(Boolean).slice(-2).join('/') : '';
   const isCodex = runner === 'codex' && !!sessionId;
+  const isDsh = runner === 'dsh' && !!sessionId;
+  const dshTitle = isDsh && window.desktopAgents?.dshSessionMeta && window.desktopAgents?.dshSessionName ? window.desktopAgents : null;
+  const titleLane = isCodex || !!dshTitle;
+  const canEditTitle = isCodex ? !!window.desktopSessions?.codexThreadName : !!dshTitle?.dshSessionName;
+  const [, setBridgeTick] = useState(0);
   const [title, setTitle] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [savingTitle, setSavingTitle] = useState(false);
 
-  // The title lives in Codex's thread store (not in the rollout file), so it
-  // is read from the app-server and written back there: a later `codex
-  // resume` reads the very same name.
+  // The agents bridge can arrive after this panel first renders in the local
+  // web app; subscribe once so a DSH title row appears when it does.
+  useEffect(() => {
+    const bump = () => setBridgeTick((v) => v + 1);
+    window.addEventListener('td:agents-ready', bump);
+    return () => window.removeEventListener('td:agents-ready', bump);
+  }, []);
+
+  // Codex keeps the title in its thread store; DSH keeps it in the session
+  // log and writes it through a resumed session. Both read the name the
+  // runtime's own record carries, never a label invented on the canvas.
   useEffect(() => {
     let cancelled = false;
     setTitle(null);
     setEditingTitle(false);
-    const bridge = window.desktopSessions;
-    if (!isCodex || !bridge) return;
+    if (!titleLane) return;
     void (async () => {
       let name: string | null = null;
-      if (bridge.codexThreads) {
-        const threads = await bridge.codexThreads().catch(() => null);
-        name = (threads ?? []).find((thread) => thread.sessionId === sessionId)?.name ?? null;
-      }
-      // A thread that is not in the list (older rollout, private thread store)
-      // can still answer its own metadata by id.
-      if (name === null && bridge.codexThreadMeta && sessionId) {
-        const meta = await bridge.codexThreadMeta(sessionId).catch(() => null);
+      if (isCodex) {
+        const bridge = window.desktopSessions;
+        if (!bridge) return;
+        if (bridge.codexThreads) {
+          const threads = await bridge.codexThreads().catch(() => null);
+          name = (threads ?? []).find((thread) => thread.sessionId === sessionId)?.name ?? null;
+        }
+        // A thread that is not in the list (older rollout, private thread store)
+        // can still answer its own metadata by id.
+        if (name === null && bridge.codexThreadMeta && sessionId) {
+          const meta = await bridge.codexThreadMeta(sessionId).catch(() => null);
+          name = meta?.name ?? null;
+        }
+      } else if (dshTitle && sessionId) {
+        const meta = await dshTitle.dshSessionMeta?.(sessionId).catch(() => null);
         name = meta?.name ?? null;
       }
       if (!cancelled) setTitle(name);
     })();
     return () => { cancelled = true; };
-  }, [isCodex, sessionId]);
+  }, [titleLane, isCodex, isDsh, sessionId, dshTitle]);
 
   const startTitleEdit = () => {
     setTitleDraft(title ?? '');
@@ -67,11 +86,16 @@ export default function AgentSessionLine({ data }: { data: ThoughtData }) {
     if (!next || savingTitle || !sessionId) return;
     setSavingTitle(true);
     try {
-      const bridge = window.desktopSessions;
-      if (!bridge?.codexThreadName) throw new Error(t('agent.sessionTitleFailed'));
-      const threads = await bridge.codexThreads?.().catch(() => null);
-      const threadId = threads?.find((thread) => thread.sessionId === sessionId)?.id ?? sessionId;
-      const result = await bridge.codexThreadName(threadId, next);
+      let result: { ok: boolean; error?: string; name?: string } | undefined;
+      if (isCodex) {
+        const bridge = window.desktopSessions;
+        if (!bridge?.codexThreadName) throw new Error(t('agent.sessionTitleFailed'));
+        const threads = await bridge.codexThreads?.().catch(() => null);
+        const threadId = threads?.find((thread) => thread.sessionId === sessionId)?.id ?? sessionId;
+        result = await bridge.codexThreadName(threadId, next);
+      } else if (isDsh) {
+        result = await window.desktopAgents?.dshSessionName?.(sessionId, next, cwd ?? undefined);
+      }
       if (!result?.ok) throw new Error(result?.error || t('agent.sessionTitleFailed'));
       setTitle(result.name ?? next);
       setEditingTitle(false);
@@ -117,7 +141,7 @@ export default function AgentSessionLine({ data }: { data: ThoughtData }) {
       </div>
       {sessionId && (
         <div className="mt-1.5 pt-1.5 border-t border-line/60 space-y-1">
-          {isCodex && (
+          {titleLane && (
             <div className="flex items-center gap-1.5 min-w-0" data-agent-session-title>
               <span className="text-2xs text-ink-faint shrink-0">{t('agent.sessionTitle')}</span>
               {editingTitle ? (
@@ -160,7 +184,7 @@ export default function AgentSessionLine({ data }: { data: ThoughtData }) {
                   >
                     {title || t('agent.sessionTitleEmpty')}
                   </span>
-                  {window.desktopSessions?.codexThreadName && (
+                  {canEditTitle && (
                     <button onClick={startTitleEdit} className="text-ink-faint hover:text-accent shrink-0" title={t('agent.editTitle')} data-agent-session-title-edit>
                       <Pencil size={12} strokeWidth={1.75} />
                     </button>

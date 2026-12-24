@@ -37,6 +37,7 @@
     "test:codex-session-atlas": "node --test scripts/test-codex-session-atlas.mjs",
     "test:dsh-runtime": "node --test scripts/test-dsh-runtime.mjs",
     "test:dsh-session": "node scripts/test-dsh-session.mjs",
+    "test:dsh-bridge": "node --test scripts/test-dsh-bridge.mjs",
     "test:claude-fork": "node scripts/test-claude-fork.mjs",
     "test:scroll-memory": "node scripts/test-scroll-memory.mjs",
     "test:dag-nav": "node scripts/test-dag-nav.mjs",

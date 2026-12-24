@@ -226,12 +226,11 @@ export async function agentOutbound(model: string | undefined, nodeId?: string):
     // dispatched turns, and only the last one covers the node's full content.
     const hadChild = edges.some((e) => e.source === parentId && e.target !== nodeId && !e.data?.isCrossLink);
     if (hadChild && parentSessionId && itemIds.length > 0) {
-      // DSH's ACP surface has no native fork: a branch off an earlier turn
-      // starts a fresh session with the compiled canvas context instead of
-      // continuing a session whose later turns belong to another branch.
-      if (runtime === 'dsh') return { cwd: choice.cwd };
-      const sessionPath = await agentSessionFile(runtime, parentSessionId, parent);
       const forkEntryId = itemIds.at(-1);
+      // DSH forks natively through its own session data, addressed by session
+      // id and the turn boundary's last item.
+      if (runtime === 'dsh') return { cwd: sessionCwd ?? choice.cwd, sessionId: parentSessionId, forkEntryId, continue: true };
+      const sessionPath = await agentSessionFile(runtime, parentSessionId, parent);
       if (sessionPath && forkEntryId) return { cwd: sessionCwd ?? choice.cwd, sessionPath, forkEntryId, continue: true };
     }
     // a page-generated agent turn the ledger lost, or whose tail moved on:

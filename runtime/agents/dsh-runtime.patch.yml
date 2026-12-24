@@ -1,0 +1,10 @@
+# The shipped ACP profile is aimed at automation and leaves the canvas's
+# interactive pieces out. This overlay mounts the shipped progress-update
+# prompt and ask-user tool, plus ThoughtDAG's tiny host bridge beside it.
+- insert:
+    - id: progress-updates
+      name: '@deepseek-ai/dsh-progress-updates'
+    - id: tool-ask-user
+      name: '@deepseek-ai/dsh-tool-ask-user'
+    - id: thoughtdag-dsh-bridge
+      name: './dsh-bridge-plugin.mjs'

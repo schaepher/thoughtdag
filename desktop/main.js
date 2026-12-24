@@ -908,6 +908,18 @@ ipcMain.handle('codex:thread-name', async (_e, threadId, name) => {
 });
 // Native boundary-exact fork: (threadId, lastTurnId) -> the new thread. The
 // renderer never passes a group id here — only a resolved native turn id.
+ipcMain.handle('agents:dsh-session-meta', async (_e, sessionId) => {
+  if (typeof sessionId !== 'string' || !sessionId) return null;
+  return agentsRuntime('dsh').threadMeta(sessionId).catch(() => null);
+});
+ipcMain.handle('agents:dsh-session-name', async (_e, sessionId, name, cwd) => {
+  try {
+    const result = await agentsRuntime('dsh').setThreadName(String(sessionId ?? ''), String(name ?? ''), typeof cwd === 'string' ? cwd : undefined);
+    return { ok: true, sessionId: result.sessionId, name: result.name };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+});
 ipcMain.handle('codex:thread-fork', async (_e, threadId, lastTurnId) => {
   if (typeof threadId !== 'string' || !/^[A-Za-z0-9-]{8,}$/.test(threadId)) return { error: 'invalid thread id' };
   if (typeof lastTurnId !== 'string' || !lastTurnId) return { error: 'a fork needs a turn boundary' };

@@ -22,7 +22,7 @@ const ASK_HINT: Record<Lane, TKey> = {
   'claude-code': 'agent.permAskClaude', codex: 'agent.permAskCodex', pi: 'agent.permAskPi', dsh: 'agent.permAskDsh', harness: 'agent.permAskHarness',
 };
 const AUTO_HINT: Record<Lane, TKey> = {
-  'claude-code': 'agent.permAutoClaude', codex: 'agent.permAutoCodex', pi: 'agent.permAutoNone', dsh: 'agent.permAutoNone', harness: 'agent.permAutoHarness',
+  'claude-code': 'agent.permAutoClaude', codex: 'agent.permAutoCodex', pi: 'agent.permAutoNone', dsh: 'agent.permAutoDsh', harness: 'agent.permAutoHarness',
 };
 const ICON = { ask: ShieldCheck, auto: ShieldEllipsis, allow: ShieldOff } as const;
 const LABEL: Record<AgentPermissionMode, TKey> = { ask: 'agent.permAsk', auto: 'agent.permAuto', allow: 'agent.permAllow' };
@@ -58,9 +58,9 @@ export default function AgentPermissionChip() {
 
   if (!visible || !activeId) return null;
   const mode: AgentPermissionMode = guard?.mode ?? 'ask';
-  const autoOff = lane === 'pi' || lane === 'dsh' || (lane === 'harness' && hostAuto === false);
+  const autoOff = lane === 'pi' || (lane === 'harness' && hostAuto === false);
   // a saved 'auto' on an agent without a review of its own runs as 'ask'
-  const shown: AgentPermissionMode = mode === 'auto' && (lane === 'pi' || lane === 'dsh') ? 'ask' : mode;
+  const shown: AgentPermissionMode = mode === 'auto' && lane === 'pi' ? 'ask' : mode;
   const Icon = ICON[shown];
   const choose = async (m: AgentPermissionMode) => { await setGuardMode(m); setOpen(false); };
   const allowed = guard?.allow ?? [];

@@ -14,6 +14,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const { randomUUID } = require('node:crypto');
+const http = require('node:http');
 const { snapshotDir, diffSnapshots } = require('./fs-diff.cjs');
 const { locate, childEnv: envWith, spawnAgent } = require('./where.cjs');
 const dshSessions = require('../dsh-sessions.cjs');
@@ -22,7 +23,10 @@ const fsp = fs.promises;
 const RESPONSE_MS = 30 * 1000;
 const START_MS = 60 * 1000;
 const EXTRA_HOMES = [path.join(os.homedir(), '.dsh', 'bin')];
-const ACP_ARGS = ['--profile', 'acp', '--patch', path.join(__dirname, 'dsh-progress.patch.yml')];
+const RUNTIME_PATCH = path.join(__dirname, 'dsh-runtime.patch.yml');
+const AUTO_REVIEW_PATCH = path.join(__dirname, 'dsh-auto-review.patch.yml');
+const acpArgs = (mode) => ['--profile', 'acp', '--patch', RUNTIME_PATCH, ...(mode === 'auto' ? ['--patch', AUTO_REVIEW_PATCH] : [])];
+const PRESET_OF = { ask: 'workspace-write', auto: 'auto', allow: 'danger-full-access' };
 const dshHome = () => process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
 
 /** The dsh binary and the directories walked to find it (see where.cjs). */
@@ -40,13 +44,24 @@ function sessionIdFromPath(sessionPath) {
   return dir && dir !== '.' ? dir : null;
 }
 
-/** The canvas guard file, as DSH's launch-time permission policy. ACP cannot
- *  switch a session's preset, so new sessions take the mode at spawn; resumed
- *  sessions keep what they saved, and `allow` still auto-answers their asks. */
+/** The canvas guard file. DSH's bridge plugin sets the preset on every root
+ *  session it creates or resumes, so the mode covers both fresh and continued
+ *  sessions; the launch environment still seeds DSH's own defaults. */
 async function guardOf(cwd) {
-  try { return JSON.parse(await fsp.readFile(path.join(cwd, '.thoughtdag', 'guard.json'), 'utf8'))?.mode ?? 'ask'; } catch { return 'ask'; }
+  try {
+    const mode = JSON.parse(await fsp.readFile(path.join(cwd, '.thoughtdag', 'guard.json'), 'utf8'))?.mode;
+    return mode === 'allow' || mode === 'auto' ? mode : 'ask';
+  } catch { return 'ask'; }
 }
-const permissionEnv = (mode) => ({ DSH_PERMISSION_MODE: mode === 'allow' ? 'danger-full-access' : 'workspace-write' });
+const permissionEnv = (mode) => ({
+  DSH_PERMISSION_MODE: mode === 'allow' ? 'danger-full-access' : 'workspace-write',
+  THOUGHTDAG_DSH_PERMISSION: PRESET_OF[mode] ?? 'workspace-write',
+});
+
+const cancelQuestion = (q) => {
+  if (q.kind === 'form') q.resolve({ cancelled: true });
+  else q.resolve({ outcome: { outcome: 'cancelled' } });
+};
 
 /** Stable key for a tool step's arguments, prose aside (the same idea as the
  *  harness plugin's standing allowance). */
@@ -60,7 +75,7 @@ function stepKey(args) {
 
 /** One ACP connection over a child's stdio. */
 class AcpProcess {
-  constructor(bin, { cwd, env, log }) {
+  constructor(bin, { cwd, env, log, args = acpArgs('ask') }) {
     this.log = log || (() => {});
     this.pending = new Map();     // our request id → { resolve, reject, timer }
     this.nextId = 1;
@@ -69,7 +84,7 @@ class AcpProcess {
     this.closed = false;
     this.onNotification = null;
     this.onRequest = null;
-    this.proc = spawnAgent(bin, ACP_ARGS, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.proc = spawnAgent(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     this.exit = new Promise((resolve) => {
       const done = (reason) => { if (this.resolveExit) return; this.resolveExit = resolve; this.fail(reason); };
       this.proc.on('error', (e) => done('dsh spawn error: ' + e.message));
@@ -241,11 +256,71 @@ function createDshRuntime({ log } = {}) {
   };
   const searched = async () => (await findDsh()).searched;
 
-  function startProcess(b, cwd) {
-    const p = new AcpProcess(b, { cwd, env: { ...childEnv(), ...permissionEnv('ask') }, log: say });
+  function startProcess(b, cwd, env, args) {
+    const p = new AcpProcess(b, { cwd, env, log: say, args });
     p.exit.then(() => processes.delete(p));
     processes.add(p);
     return p;
+  }
+
+  /** The parent-owned HTTP bridge the DSH plugin asks while a turn waits on a
+   *  person's answer. Loopback only, one random token per run. */
+  async function startQuestionBridge(state) {
+    const token = randomUUID();
+    const server = http.createServer((req, res) => {
+      const reply = (status, body) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
+      if (req.method !== 'POST' || req.url !== '/question') return reply(404, { error: 'not found' });
+      if (req.headers.authorization !== `Bearer ${token}`) return reply(403, { error: 'forbidden' });
+      let raw = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk) => { raw += chunk; if (raw.length > 1024 * 1024) req.destroy(); });
+      req.on('end', () => {
+        void (async () => {
+          try {
+            const payload = JSON.parse(raw || '{}');
+            reply(200, await askForm(state, payload));
+          } catch (e) {
+            reply(500, { error: e instanceof Error ? e.message : String(e) });
+          }
+        })();
+      });
+    });
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    return {
+      url: `http://127.0.0.1:${server.address().port}`,
+      token,
+      close: () => new Promise((resolve) => {
+        try { server.close(() => resolve()); server.closeAllConnections?.(); } catch { resolve(); }
+      }),
+    };
+  }
+
+  /** Read a JSON result the DSH bridge plugin writes when it finishes an
+   *  operation (fork, rename). */
+  async function waitForBridgeFile(file, timeoutMs, proc) {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      try {
+        const text = await fsp.readFile(file, 'utf8');
+        if (text.trim()) { try { return JSON.parse(text); } catch { /* still being written */ } }
+      } catch { /* not there yet */ }
+      if (proc?.dead) throw new Error('dsh exited before the bridge operation finished');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('dsh bridge operation timed out');
+  }
+
+  async function sessionMetaOf(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) return null;
+    const hit = await dshSessions.findSessionFile(dshHome(), sessionId).catch(() => null);
+    if (!hit?.log) return null;
+    const head = await dshSessions.sessionTitleFromHead(hit.log).catch(() => null);
+    if (!head) return null;
+    const latest = await dshSessions.readLastTitle(hit.log).catch(() => null);
+    return { sessionId: head.id ?? sessionId, name: latest ?? head.title ?? null, cwd: head.cwd ?? null };
   }
 
   async function sessionFileOf(sessionId) {
@@ -310,7 +385,7 @@ function createDshRuntime({ log } = {}) {
       const b = await bin();
       if (!b) return { installed: false, models: [], default: null, searched: await searched() };
       if (stopped) throw new Error('dsh runtime is shut down');
-      const proc = startProcess(b, os.tmpdir());
+      const proc = startProcess(b, os.tmpdir(), { ...childEnv(), ...permissionEnv('ask') }, acpArgs('ask'));
       const sessionIds = [];
       try {
         await initialize(proc);
@@ -346,7 +421,6 @@ function createDshRuntime({ log } = {}) {
       const b = await bin();
       if (stopped) throw new Error('dsh runtime is shut down');
       if (!b) throw new Error('dsh is not installed (no `dsh` on PATH or in the usual places)');
-      if (req && req.forkEntryId) throw new Error('dsh cannot fork a session');
       const cwd = String(req?.cwd || '');
       if (!cwd || !path.isAbsolute(cwd)) throw new Error('run needs an absolute cwd');
       await fsp.mkdir(cwd, { recursive: true });
@@ -365,6 +439,8 @@ function createDshRuntime({ log } = {}) {
         let sessionId = null;
         let sessionFile = null;
         let before = null;
+        let questionBridge = null;
+        let forkDir = null;
         // A committed assistant message is held until the next event says
         // whether it was narration (a tool call or another step followed) or
         // the final answer. ACP sends committed messages, not token deltas,
@@ -397,8 +473,23 @@ function createDshRuntime({ log } = {}) {
         };
         try {
           state.guard = await guardOf(cwd);
-          const env = { ...childEnv(), ...permissionEnv(state.guard) };
-          proc = new AcpProcess(b, { cwd, env, log: say });
+          const resumeId = typeof req.sessionId === 'string' && req.sessionId
+            ? req.sessionId
+            : (req.sessionPath ? sessionIdFromPath(req.sessionPath) : null);
+          if (req.forkEntryId && !resumeId) throw new Error('a dsh fork needs the parent session id');
+          let forkSpec = null;
+          if (req.forkEntryId) {
+            forkDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'td-dsh-fork-'));
+            forkSpec = { sourceId: resumeId, entryId: String(req.forkEntryId), out: path.join(forkDir, 'out.json') };
+          }
+          questionBridge = await startQuestionBridge(state);
+          const env = {
+            ...childEnv(), ...permissionEnv(state.guard),
+            THOUGHTDAG_DSH_BRIDGE_URL: questionBridge.url,
+            THOUGHTDAG_DSH_BRIDGE_TOKEN: questionBridge.token,
+            ...(forkSpec ? { THOUGHTDAG_DSH_FORK: JSON.stringify(forkSpec) } : {}),
+          };
+          proc = new AcpProcess(b, { cwd, env, log: say, args: acpArgs(state.guard) });
           const p = proc;
           p.onNotification = (msg) => {
             if (msg.method !== 'session/update' || !msg.params || msg.params.sessionId !== sessionId) return;
@@ -437,11 +528,13 @@ function createDshRuntime({ log } = {}) {
           proc.exit.then(() => processes.delete(proc));
           await initialize(proc);
 
-          const resumeId = typeof req.sessionId === 'string' && req.sessionId
-            ? req.sessionId
-            : (req.sessionPath ? sessionIdFromPath(req.sessionPath) : null);
           let created = null;
-          if (resumeId) {
+          if (forkSpec) {
+            const forked = await waitForBridgeFile(forkSpec.out, START_MS, proc);
+            if (!forked?.ok || typeof forked.sessionId !== 'string') throw new Error(forked?.error || 'dsh could not fork the session');
+            created = await proc.request('session/resume', { sessionId: forked.sessionId, cwd, mcpServers: [] }, START_MS);
+            sessionId = forked.sessionId;
+          } else if (resumeId) {
             created = await proc.request('session/resume', { sessionId: resumeId, cwd, mcpServers: [] }, START_MS);
             sessionId = resumeId;
           } else {
@@ -500,15 +593,54 @@ function createDshRuntime({ log } = {}) {
             }
           }
         } finally {
-          for (const q of state.questions.values()) q.resolve({ outcome: { outcome: 'cancelled' } });
+          for (const q of state.questions.values()) {
+            if (q.kind === 'form') q.resolve({ cancelled: true });
+            else q.resolve({ outcome: { outcome: 'cancelled' } });
+          }
           state.questions.clear();
           const child = proc ?? state.proc;
           if (child) await child.close().catch(() => {});
           processes.delete(child);
+          if (questionBridge) await questionBridge.close().catch(() => {});
+          if (forkDir) await fsp.rm(forkDir, { recursive: true, force: true }).catch(() => {});
           runs.delete(runId);
         }
       })();
       return runId;
+    },
+
+    threadMeta(sessionId) {
+      return sessionMetaOf(sessionId);
+    },
+
+    async setThreadName(sessionId, name, cwd) {
+      const title = String(name ?? '').trim();
+      if (typeof sessionId !== 'string' || !sessionId) throw new Error('a session id is required');
+      if (!title) throw new Error('a session title is required');
+      const b = await bin();
+      if (!b) throw new Error('dsh is not installed (no `dsh` on PATH or in the usual places)');
+      if (stopped) throw new Error('dsh runtime is shut down');
+      const meta = await sessionMetaOf(sessionId).catch(() => null);
+      const dir = typeof cwd === 'string' && path.isAbsolute(cwd) ? cwd : meta?.cwd;
+      if (!dir) throw new Error('cannot rename a dsh session without its working directory');
+      const work = await fsp.mkdtemp(path.join(os.tmpdir(), 'td-dsh-rename-'));
+      const out = path.join(work, 'out.json');
+      let proc = null;
+      try {
+        const env = { ...childEnv(), THOUGHTDAG_DSH_RENAME: JSON.stringify({ sessionId, title, out }) };
+        proc = startProcess(b, dir, env, acpArgs('ask'));
+        proc.onRequest = async (msg) => { throw new Error(`unsupported request ${msg.method}`); };
+        await initialize(proc);
+        await proc.request('session/resume', { sessionId, cwd: dir, mcpServers: [] }, START_MS);
+        const result = await waitForBridgeFile(out, START_MS, proc);
+        if (!result?.ok) throw new Error(result?.error || 'dsh refused the session title');
+        await proc.request('session/close', { sessionId }, RESPONSE_MS).catch(() => {});
+        await proc.close();
+        return { sessionId, name: result.title ?? title };
+      } finally {
+        if (proc) await proc.close().catch(() => {});
+        await fsp.rm(work, { recursive: true, force: true }).catch(() => {});
+      }
     },
 
     abort(runId) {
@@ -518,7 +650,7 @@ function createDshRuntime({ log } = {}) {
       if (r.proc) r.proc.notify('session/cancel', { sessionId: r.sessionId });
       for (const [id, q] of r.questions) {
         r.questions.delete(id);
-        q.resolve({ outcome: { outcome: 'cancelled' } });
+        cancelQuestion(q);
         r.emit({ type: 'question_answered', id, outcome: 'cancelled', value: null });
       }
       r.waiting = false;
@@ -534,6 +666,30 @@ function createDshRuntime({ log } = {}) {
       r.questions.delete(String(requestId));
       r.waiting = false;
       const a = response && typeof response === 'object' ? response : { confirmed: !!response };
+      if (q.kind === 'form') {
+        if (a.cancelled) {
+          q.resolve({ cancelled: true });
+          r.emit({ type: 'question_answered', id: String(requestId), outcome: 'cancelled', value: null });
+          return true;
+        }
+        const given = Array.isArray(a.answers) ? a.answers : [];
+        const answers = q.questions.map((item) => {
+          const got = given.find((entry) => entry && entry.id === item.id);
+          const selected = Array.isArray(got?.selected)
+            ? got.selected.filter((label) => typeof label === 'string' && (item.options.length === 0 || item.options.some((o) => o.label === label)))
+            : [];
+          const custom = typeof got?.custom === 'string' && got.custom.trim() ? got.custom.trim() : undefined;
+          return { id: item.id, selected, ...(custom === undefined ? {} : { custom }) };
+        });
+        q.resolve({ answers });
+        const shown = q.questions.map((item) => {
+          const got = answers.find((entry) => entry.id === item.id);
+          const text = [...(got?.selected ?? []), ...(got?.custom ? [got.custom] : [])].join(', ');
+          return text ? `${item.question} → ${text}` : '';
+        }).filter(Boolean).join(' | ');
+        r.emit({ type: 'question_answered', id: String(requestId), outcome: 'answered', value: shown || null });
+        return true;
+      }
       if (a.cancelled) {
         q.resolve({ outcome: { outcome: 'cancelled' } });
         r.emit({ type: 'question_answered', id: String(requestId), outcome: 'cancelled', value: null });
@@ -556,7 +712,7 @@ function createDshRuntime({ log } = {}) {
 
     shutdown() {
       stopped = true;
-      for (const r of runs.values()) { r.aborted = true; r.proc?.kill('dsh runtime is shut down'); for (const q of r.questions.values()) q.resolve({ outcome: { outcome: 'cancelled' } }); }
+      for (const r of runs.values()) { r.aborted = true; r.proc?.kill('dsh runtime is shut down'); for (const q of r.questions.values()) cancelQuestion(q); }
       for (const p of processes) p.kill('dsh runtime is shut down');
     },
   };
@@ -578,6 +734,36 @@ function toolText(content) {
     }
   }
   return parts.length ? parts.join('\n') : null;
+}
+
+/** Forward one DSH `ask_user_question` (through the bridge plugin) as the
+ *  canvas form card; resolves with DSH's answer batch or a cancellation. */
+function askForm(state, payload) {
+  const questions = (Array.isArray(payload?.questions) ? payload.questions : [])
+    .filter((q) => q && typeof q.id === 'string')
+    .map((q) => ({
+      id: q.id,
+      question: String(q.question ?? ''),
+      ...(typeof q.header === 'string' && q.header ? { header: q.header } : {}),
+      ...(typeof q.detail === 'string' && q.detail ? { detail: q.detail } : {}),
+      ...(q.multiSelect ? { multiSelect: true } : {}),
+      options: (Array.isArray(q.options) ? q.options : [])
+        .filter((o) => o && typeof o.label === 'string')
+        .map((o) => ({ label: o.label, ...(typeof o.description === 'string' && o.description ? { description: o.description } : {}) })),
+      custom: true,
+      secret: false,
+    }));
+  if (!questions.length) return Promise.resolve({ cancelled: true });
+  const id = `q-${randomUUID()}`;
+  return new Promise((resolve) => {
+    state.waiting = true;
+    state.questions.set(id, { kind: 'form', resolve, questions });
+    state.emit({
+      type: 'question', id, kind: 'form', title: 'ask_user_question',
+      message: questions.map((q) => q.question).join('\n'),
+      questions, options: [], placeholder: null, prefill: null, paths: [], suggest: null,
+    });
+  });
 }
 
 /** Turn one ACP `session/request_permission` into the canvas confirm card,

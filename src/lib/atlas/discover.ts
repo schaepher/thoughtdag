@@ -88,7 +88,7 @@ function cardFromHead(rootKey: string, rel: string, head: string, mtime: number,
   const dshOpen = lines.find((l) => l.type === 'session' && typeof l.timestamp !== 'string') as { id?: string; cwd?: string } | undefined;
   if (typeof dshOpen?.id === 'string') {
     const id = dshOpen.id;
-    const titleLine = lines.find((l) => l.type === 'session/title') as { data?: { title?: string } } | undefined;
+    const titleLine = lines.filter((l) => l.type === 'session/title').at(-1) as { data?: { title?: string } } | undefined;
     const firstUser = dshFirstUserText(lines);
     // DSH writes a session file the moment a session is created — before any
     // message. Such a blank file (header + policy events, well under 4 KB

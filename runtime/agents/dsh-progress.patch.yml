@@ -1,6 +1,0 @@
-# The shipped ACP profile is aimed at automation and leaves the progress-update
-# prompt out. The canvas wants the same mid-turn narration a DSH session shows
-# in its own chat, so the runtime mounts that shipped prompt for every turn.
-- insert:
-    - id: progress-updates
-      name: '@deepseek-ai/dsh-progress-updates'
