@@ -146,11 +146,6 @@ export function AgentTrace({ entries, compact }: { entries: AgentTraceEntry[]; c
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = selectedId ? entries.find((e) => e.id === selectedId) ?? null : null;
 
-  // A turn reset can drop the entry the dialog was showing: close it too.
-  useEffect(() => {
-    if (selectedId && !entries.some((e) => e.id === selectedId)) setSelectedId(null);
-  }, [entries, selectedId]);
-
   return (
     <div className={`rounded-xl bg-wash/70 ${compact ? 'px-3 py-2' : 'px-3 py-2.5'}`} data-agent-trace>
       <div className="text-2xs text-ink-faint mb-1 flex items-center gap-1.5">

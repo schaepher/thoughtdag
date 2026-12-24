@@ -21,7 +21,6 @@ export default function AgentSessionLine({ data }: { data: ThoughtData }) {
   const runner = data.agentSession?.runtime ?? data.importSource?.runner;
   const cwd = data.agentSession?.cwd ?? data.importSource?.cwd ?? null;
   const sessionId = data.agentSession?.sessionId ?? data.importSource?.sessionId ?? null;
-  if (!runner || (!cwd && !sessionId)) return null;
   // the pin is offered only when this directory is not already the canvas's:
   // neither the chosen one nor the canvas's own workspace by default
   const isOwnWorkspace = !chosen && !!activeId && !!cwd && cwd.endsWith(`/workspaces/${activeId}`);
@@ -83,6 +82,8 @@ export default function AgentSessionLine({ data }: { data: ThoughtData }) {
       setSavingTitle(false);
     }
   };
+
+  if (!runner || (!cwd && !sessionId)) return null;
 
   return (
     <div className="rounded-xl border border-line bg-card px-3 py-2 text-xs min-w-0" data-agent-session-line>

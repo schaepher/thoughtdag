@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ListTree } from 'lucide-react';
 import { useT } from '../../i18n';
 import { Markdown } from '../Markdown';
@@ -15,7 +15,7 @@ export default function ProcessSection({ data }: { data: ThoughtData }) {
   const repliesRef = useRef<HTMLDivElement>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
   const processText = data.processText ?? '';
-  const traces = data.agentTrace?.length ? data.agentTrace : data.processTraces ?? [];
+  const traces = useMemo(() => (data.agentTrace?.length ? data.agentTrace : data.processTraces ?? []), [data.agentTrace, data.processTraces]);
   const hasContent = !!processText || traces.length > 0;
 
   const scrollToBottom = () => {
