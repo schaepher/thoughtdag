@@ -12,7 +12,6 @@ import { collectExploreMarksKey, type ExploreMark } from '../../lib/explore-mark
 import { withinOneCodeBlock } from '../../lib/highlight-match';
 import ReasoningDisclosure from '../ui/ReasoningDisclosure';
 import { ApprovalCard, DecisionsDisclosure } from '../ui/ApprovalCard';
-import { AgentTrace } from '../ui/AgentTrace';
 import { AgentRerunButton } from '../ui/AgentRerunButton';
 import type { ThoughtData } from '../../types';
 
@@ -145,12 +144,6 @@ export default function ResponseSection({
     window.getSelection()?.removeAllRanges();
   };
 
-  // No response yet and nothing in flight (e.g. a fresh ask node or a
-  // paradigm human turn) — the card would be an empty box, so skip it.
-  if (!data.response && !data.isLoading && !data.isEditingResponse && !data.generationFailed) {
-    return null;
-  }
-
   return (
     <div className="panel-card px-4 py-3">
       <div className="flex items-center justify-between mb-1.5">
@@ -169,8 +162,6 @@ export default function ResponseSection({
 
       {data.isLoading && data.pendingApprovals?.length ? (
         <div className="py-1 flex flex-col gap-1.5">{data.pendingApprovals.map((req) => <ApprovalCard key={req.id} nodeId={nodeId} request={req} />)}</div>
-      ) : data.isLoading && data.agentTrace && data.agentTrace.length > 0 && (!data.response || data.restreaming) ? (
-        <div className="py-1"><AgentTrace entries={data.agentTrace} /></div>
       ) : data.isLoading && (!data.response || data.restreaming) ? (
         data.reasoning ? (
           <div className="py-1">
@@ -210,13 +201,17 @@ export default function ResponseSection({
           {data.reasonings?.[data.responseIndex] && (
             <ReasoningDisclosure text={data.reasonings[data.responseIndex]!} />
           )}
-          <div className="markdown-body text-sm text-ink leading-relaxed cursor-text py-1" onClick={handleExploreMarkClick}>
-            {highlightedTexts.size > 0 || exploreSpecs.length > 0 ? (
-              <HighlightedMarkdown content={data.response} highlights={highlightedTexts} exploreMarks={exploreSpecs} />
-            ) : (
-              <Markdown base={data.importSource?.cwd}>{data.response}</Markdown>
-            )}
-          </div>
+          {data.response ? (
+            <div className="markdown-body text-sm text-ink leading-relaxed cursor-text py-1" onClick={handleExploreMarkClick}>
+              {highlightedTexts.size > 0 || exploreSpecs.length > 0 ? (
+                <HighlightedMarkdown content={data.response} highlights={highlightedTexts} exploreMarks={exploreSpecs} />
+              ) : (
+                <Markdown base={data.importSource?.cwd}>{data.response}</Markdown>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-ink-faint italic py-1" data-response-empty>{t('panel.responseEmpty')}</p>
+          )}
 
           {/* Floating toolbar for text selection */}
           {selectedText && selectionPos && (

@@ -18,6 +18,7 @@ import AttachmentsSection from './AttachmentsSection';
 import RecallSection from './RecallSection';
 import RelatedSection from './RelatedSection';
 import QuestionSection from './QuestionSection';
+import ProcessSection from './ProcessSection';
 import ResponseSection from './ResponseSection';
 import HighlightsSection from './HighlightsSection';
 import HeaderActions from './HeaderActions';
@@ -167,6 +168,8 @@ export default function FocusPanel({ onFocusNode }: { onFocusNode?: (id: string)
           placeholder={awaiting ? (data.instruction || t('node.askPlaceholder')) : undefined}
           branchContext={data.branchContext}
         />
+
+        <ProcessSection key={`p-${selectedNodeId}`} data={data} />
 
         <ResponseSection
           key={`r-${selectedNodeId}`}

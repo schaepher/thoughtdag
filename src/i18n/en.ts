@@ -558,6 +558,11 @@ export const en = {
   'panel.question': 'Question',
   'panel.expandResponse': 'Open this answer in a large view',
   'panel.response': 'Response',
+  'panel.process': 'Process',
+  'panel.responseEmpty': 'No answer yet',
+  'process.empty': 'No process yet',
+  'process.replies': 'Process replies',
+  'process.noReplies': 'No process replies yet',
   'panel.more': 'More actions',
   // Material reader (the reading overlay)
   'reader.open': 'Read & ask',

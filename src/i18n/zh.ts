@@ -558,6 +558,11 @@ export const zh: Record<keyof typeof en, string> = {
   'panel.question': '问题',
   'panel.expandResponse': '放大阅读这条回答',
   'panel.response': '回答',
+  'panel.process': '过程',
+  'panel.responseEmpty': '还没有回答',
+  'process.empty': '还没有过程',
+  'process.replies': '过程回复',
+  'process.noReplies': '还没有过程回复',
   'panel.more': '更多操作',
   // Material reader (the reading overlay)
   'reader.open': '阅读并提问',
