@@ -368,11 +368,10 @@ async function appendPastLedger(
     const attachmentsGrew = newAtts.length > oldAtts.length && oldAtts.every((a, i) => newAtts[i]?.name === a.name);
     const processChanged = (fd.processText ?? '') !== (match.data.processText ?? '');
     const tracesChanged = tracesSignature(fd.processTraces) !== tracesSignature(match.data.processTraces);
-    const mergedSource = fd.importSource ? {
-      ...fd.importSource,
-      itemIds: [...new Set([...(match.data.importSource?.itemIds ?? []), ...(fd.importSource.itemIds ?? [])])],
-      ...((match.data.importSource?.userMessageIds ?? fd.importSource.userMessageIds) ? { userMessageIds: [...new Set([...(match.data.importSource?.userMessageIds ?? []), ...(fd.importSource.userMessageIds ?? [])])] } : {}),
-    } : match.data.importSource;
+    // The freshly built turn is the authority on its identity; keeping the
+    // legacy order (turn id first) would hide the user-message id from the
+    // next match and move a fork boundary off the turn id.
+    const mergedSource = fd.importSource ? { ...fd.importSource } : match.data.importSource;
     const sourceChanged = JSON.stringify(mergedSource) !== JSON.stringify(match.data.importSource);
     if (!textChanged && !attachmentsGrew && !processChanged && !tracesChanged && !sourceChanged) continue;
     const attachments = textChanged ? fd.attachments : (attachmentsGrew ? [...oldAtts, ...newAtts.slice(oldAtts.length)] : match.data.attachments);
