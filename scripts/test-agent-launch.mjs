@@ -64,6 +64,12 @@ test('follows the Pi shim when both npm packages are installed', windowsOnly, as
   assert.equal(await runFile(shim, []), 'selected package');
 });
 
+test('uses the native npm entry for DeepSeek Harness', windowsOnly, async (t) => {
+  const { shim, target } = installFixture(t, 'dsh', '@deepseek-ai/dsh', 'lib/bin.js');
+  writeFileSync(target, 'console.log(JSON.stringify(process.argv.slice(2)));');
+  assert.deepEqual(JSON.parse(await runFile(shim, ['--version'])), ['--version']);
+});
+
 test('uses the native npm entry for Claude Code', windowsOnly, async (t) => {
   const { shim, target } = installFixture(t, 'claude', '@anthropic-ai/claude-code', 'bin/claude.exe');
   copyFileSync(process.execPath, target);

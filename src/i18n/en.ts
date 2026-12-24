@@ -326,6 +326,7 @@ export const en = {
   'agent.permAskClaude': 'Asks before it edits files or runs commands.',
   'agent.permAskCodex': 'Works directly inside the workspace sandbox; asks before leaving it.',
   'agent.permAskPi': 'Reads, writes and commands outside the working directory ask first.',
+  'agent.permAskDsh': 'Runs in the working directory sandbox; steps beyond it ask first.',
   'agent.permAskHarness': 'Follows the session\'s permission setting in Harness; steps beyond it ask first.',
   'agent.permAutoClaude': 'Its auto mode judges each step and asks only about the ones it holds risky.',
   'agent.permAutoCodex': 'Steps that leave the sandbox go to its auto review first; you are asked about the ones it turns down.',

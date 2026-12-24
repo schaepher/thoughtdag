@@ -6,7 +6,7 @@
 // catalog; the canvas keeps the context.
 //
 // THE CONTRACT — the only things this file asks of a runtime, whichever it
-// is (Pi today; Codex and Claude Code follow the same shape):
+// is (Pi, Codex, Claude Code and DeepSeek Harness follow the same shape):
 //   1. start a run on a working directory with one prompt (and, if the
 //      person chose one, an effort level in the runtime's own words); abort it
 //   2. an event stream carrying eight kinds, nothing else is read:
@@ -28,9 +28,10 @@ export const AGENT_RUNTIMES: Record<AgentRuntime, { prefix: string; label: strin
   pi: { prefix: 'pi/', label: 'Pi', rootKey: 'pi-sessions' },
   codex: { prefix: 'codex/', label: 'Codex', rootKey: 'codex-sessions' },
   'claude-code': { prefix: 'claude/', label: 'Claude Code', rootKey: 'claude-projects' },
+  dsh: { prefix: 'dsh/', label: 'DeepSeek Harness', rootKey: 'dsh-sessions' },
 };
 /** The runtimes the shell implements today. */
-export const LIVE_RUNTIMES: AgentRuntime[] = ['pi', 'codex', 'claude-code'];
+export const LIVE_RUNTIMES: AgentRuntime[] = ['pi', 'codex', 'claude-code', 'dsh'];
 
 
 /** The provider key the picker groups every agent-run model under. */
@@ -64,11 +65,19 @@ export type RuntimeStatus = { installed: boolean; searched?: string[]; error?: s
 export async function agentCatalog(): Promise<{ models: ModelInfo[]; runtimes: Partial<Record<AgentRuntime, RuntimeStatus>> }> {
   const bridge = window.desktopAgents;
   if (!bridge) return { models: [], runtimes: {} };
+  // A host may mount only some runtimes (inside the harness the harness agent
+  // is native, so the DSH CLI runtime is not offered there). available()
+  // names the ones this host can run.
+  let active = LIVE_RUNTIMES;
+  try {
+    const av = await bridge.available?.();
+    if (av && typeof av === 'object' && Object.keys(av).length > 0) active = LIVE_RUNTIMES.filter((runtime) => Object.prototype.hasOwnProperty.call(av, runtime));
+  } catch { /* fall back to asking every runtime */ }
   // the runtimes answer side by side: one slow catalog does not queue the others
-  const answers = await Promise.all(LIVE_RUNTIMES.map((runtime) => bridge.models(runtime).catch((e: unknown) => ({ installed: false, models: [], default: null, error: e instanceof Error ? e.message : String(e) }))));
+  const answers = await Promise.all(active.map((runtime) => bridge.models(runtime).catch((e: unknown) => ({ installed: false, models: [], default: null, error: e instanceof Error ? e.message : String(e) }))));
   const models: ModelInfo[] = [];
   const runtimes: Partial<Record<AgentRuntime, RuntimeStatus>> = {};
-  LIVE_RUNTIMES.forEach((runtime, i) => {
+  active.forEach((runtime, i) => {
     const def = AGENT_RUNTIMES[runtime];
     const r = answers[i];
     const note = r as { searched?: string[]; error?: string } | null;
@@ -92,7 +101,7 @@ export async function agentModels(): Promise<ModelInfo[]> {
   return (await agentCatalog()).models;
 }
 
-export type AgentRoute = { cwd: string; sessionPath?: string; forkEntryId?: string; continue?: boolean };
+export type AgentRoute = { cwd: string; sessionPath?: string; sessionId?: string; forkEntryId?: string; continue?: boolean };
 
 export type CwdChoice = { cwd: string; kind: 'chosen' | 'mirrored' | 'session' | 'workspace' };
 
@@ -196,6 +205,8 @@ export async function agentOutbound(model: string | undefined, nodeId?: string):
     const entries = ss ? [ss, ...(ss.chapters ?? []), ...(ss.branches ?? [])].filter((e) => e.runner === runtime && e.sessionId) : [];
     const entry = entries.find((e) => e.tailNodeId === parentId);
     if (entry) {
+      // DSH addresses a session by its id; the host resolves the log itself.
+      if (runtime === 'dsh') return { cwd: sessionCwd ?? choice.cwd, sessionId: entry.sessionId, continue: true };
       const sessionPath = await agentSessionFile(runtime, entry.sessionId, parent);
       return sessionPath ? { cwd: sessionCwd ?? choice.cwd, sessionPath, continue: true } : { cwd: choice.cwd };
     }
@@ -215,6 +226,10 @@ export async function agentOutbound(model: string | undefined, nodeId?: string):
     // dispatched turns, and only the last one covers the node's full content.
     const hadChild = edges.some((e) => e.source === parentId && e.target !== nodeId && !e.data?.isCrossLink);
     if (hadChild && parentSessionId && itemIds.length > 0) {
+      // DSH's ACP surface has no native fork: a branch off an earlier turn
+      // starts a fresh session with the compiled canvas context instead of
+      // continuing a session whose later turns belong to another branch.
+      if (runtime === 'dsh') return { cwd: choice.cwd };
       const sessionPath = await agentSessionFile(runtime, parentSessionId, parent);
       const forkEntryId = itemIds.at(-1);
       if (sessionPath && forkEntryId) return { cwd: sessionCwd ?? choice.cwd, sessionPath, forkEntryId, continue: true };
@@ -236,6 +251,7 @@ export async function agentOutbound(model: string | undefined, nodeId?: string):
       }
       const superseded = nodes.some((n) => downstream.has(n.id) && n.data.importSource?.runner === runtime && n.data.importSource?.sessionId === own.sessionId);
       if (!superseded) {
+        if (runtime === 'dsh') return { cwd: sessionCwd ?? choice.cwd, sessionId: own.sessionId, continue: true };
         const sessionPath = own.sessionFile ?? await agentSessionFile(runtime, own.sessionId, parent);
         if (sessionPath) return { cwd: sessionCwd ?? choice.cwd, sessionPath, continue: true };
       }
@@ -440,7 +456,7 @@ export async function agentCallStream(
   if (!cwd) throw new Error('no working directory for this canvas');
   const { question, context } = compileForAgent(messages);
   await writeGuard(cwd);
-  const continuing = !!route?.continue && !!route?.sessionPath;
+  const continuing = !!route?.continue && (!!route?.sessionPath || !!route?.sessionId);
   const materials = continuing ? '' : await materialsToDisk(nodeId, cwd);
   const ahead = continuing ? '' : [context, materials].filter(Boolean).join('\n\n');
   const prompt = ahead ? `${ahead}\n\n---\n\n${question}` : question;
@@ -458,6 +474,7 @@ export async function agentCallStream(
     void bridge.run({
       runtime: target.runtime, cwd, prompt,
       ...(route?.sessionPath ? { sessionPath: route.sessionPath } : {}),
+      ...(route?.sessionId ? { sessionId: route.sessionId } : {}),
       ...(route?.forkEntryId ? { forkEntryId: route.forkEntryId } : {}),
       images: (images ?? []).map((img) => ({ type: 'image' as const, data: img.data, mimeType: img.mimeType })),
       model: { provider: target.provider, id: target.id },
@@ -573,8 +590,13 @@ export async function adoptAgentTurn(nodeId: string, session: { runtime: AgentRu
     const root = roots.find((x) => x.key === rootKey);
     if (!root) return why('no root ' + rootKey);
     const base = root.path.replace(/\/$/, '') + '/';
-    if (!session.sessionFile.startsWith(base)) return why('file outside root ' + base);
-    const rel = session.sessionFile.slice(base.length);
+    // The local harness bridge names DSH sessions by id over a synthetic
+    // `<id>/session.jsonl.zstd` path, not by the real log path on disk; the
+    // host resolves that id. The desktop root is a real path and fits `base`.
+    const rel = session.sessionFile.startsWith(base)
+      ? session.sessionFile.slice(base.length)
+      : (session.runtime === 'dsh' && session.sessionId ? `${session.sessionId}/session.jsonl.zstd` : null);
+    if (!rel) return why('file outside root ' + base);
     const { anyRunnerSessionConversation } = await import('../adapters');
     const { useStore } = await import('../../store');
     const { useProjects, registerLedgerEntry, updateSourceSession, subscribedSessionIds } = await import('../../store/projects');

@@ -101,6 +101,7 @@ const NPM_PACKAGES = {
   codex: ['@openai/codex'],
   claude: ['@anthropic-ai/claude-code'],
   pi: ['@earendil-works/pi-coding-agent', '@mariozechner/pi-coding-agent'],
+  dsh: ['@deepseek-ai/dsh'],
 };
 
 function isFile(file) {

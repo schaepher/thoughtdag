@@ -246,7 +246,7 @@ export function startLiveMirror(): void {
   // explicit per-second stat of the ACTIVE canvas's subscribed files closes
   // that gap. The processed stamp advances only after the import run ends,
   // so a failed read is retried rather than silently marked as seen.
-  const FOLLOW_ROOTS: Record<string, string> = { codex: 'codex-sessions', 'claude-code': 'claude-projects', pi: 'pi-sessions' };
+  const FOLLOW_ROOTS: Record<string, string> = { codex: 'codex-sessions', 'claude-code': 'claude-projects', pi: 'pi-sessions', dsh: 'dsh-sessions' };
   const FOLLOW_MS = 1000;
   const followedFiles = new Map<string, { rootKey: string; rel: string }>();
   const processedStamps = new Map<string, string>();

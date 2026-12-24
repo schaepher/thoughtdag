@@ -128,6 +128,22 @@ const dsh = feed(new DshSessionCollector(), [
 const [dshTurn] = qaNodes(dsh.toConversation().build());
 check('DSH: reasoning parts counted, empty ones add nothing', dshTurn.data.reasoningTokens?.[0] === countTokens(THINK_A), JSON.stringify(dshTurn.data.reasoningTokens));
 check('DSH: the reasoning is not in the answer', !dshTurn.data.response.includes('look at the parser'));
+check('DSH: earlier assistant steps are process narration, the last step is the answer', dshTurn.data.response === 'Done.' && dshTurn.data.processText === 'Nothing yet.', JSON.stringify({ response: dshTurn.data.response, process: dshTurn.data.processText }));
+const dshTools = feed(new DshSessionCollector(), [
+  { type: 'session', id: 'session-d2', createdAt: 1, cwd: '/w' },
+  { type: 'user/message', seq: 1, time: 1, data: { id: 'm1', source: { kind: 'user' }, content: [{ type: 'text', text: 'List them.' }] } },
+  { type: 'assistant/message', seq: 2, data: { turn: 1, step: 1, message: { id: 'am1', content: [{ type: 'text', text: 'Let me look.' }, { type: 'tool-call', id: 'c1', name: 'bash', arguments: '{}' }] } } },
+  { type: 'assistant/message', seq: 3, data: { turn: 1, step: 2, message: { id: 'am2', content: [{ type: 'text', text: 'Two files.' }] } } },
+]);
+const [dshToolsTurn] = qaNodes(dshTools.toConversation().build());
+check('DSH: a tool-calling step\'s text is narration, not the answer', dshToolsTurn.data.response === 'Two files.' && dshToolsTurn.data.processText === 'Let me look.', JSON.stringify({ response: dshToolsTurn.data.response, process: dshToolsTurn.data.processText }));
+const dshOpen = feed(new DshSessionCollector(), [
+  { type: 'session', id: 'session-d3', createdAt: 1, cwd: '/w' },
+  { type: 'user/message', seq: 1, time: 1, data: { id: 'm1', source: { kind: 'user' }, content: [{ type: 'text', text: 'Run it.' }] } },
+  { type: 'assistant/message', seq: 2, data: { turn: 1, step: 1, message: { id: 'am1', content: [{ type: 'text', text: 'Running it now.' }, { type: 'tool-call', id: 'c1', name: 'bash', arguments: '{}' }] } } },
+]);
+const [dshOpenTurn] = qaNodes(dshOpen.toConversation().build());
+check('DSH: a turn ending on a tool step has no final answer', dshOpenTurn.data.response === '' && dshOpenTurn.data.processText === 'Running it now.', JSON.stringify({ response: dshOpenTurn.data.response, process: dshOpenTurn.data.processText }));
 
 // ── Codex: the running total in token_count events ──
 const tc = (total, last) => ({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { reasoning_output_tokens: total }, last_token_usage: { reasoning_output_tokens: last } } } });

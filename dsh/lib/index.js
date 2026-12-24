@@ -107,7 +107,7 @@ let agentsHttpInstance = null
 function agentsHttp() {
   if (!agentsHttpInstance) {
     const { createAgentsHttp } = require(resolve(__dirname, 'runtime', 'agents', 'http.cjs'))
-    agentsHttpInstance = createAgentsHttp({ log: (line) => console.error(line) })
+    agentsHttpInstance = createAgentsHttp({ log: (line) => console.error(line), exclude: ['dsh'] })
   }
   return agentsHttpInstance
 }

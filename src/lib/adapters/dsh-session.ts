@@ -25,11 +25,13 @@ import {
 //     ("skill-catalog") ahead of every turn. Those are runner template,
 //     not conversation — same judgment as Codex developer messages — and
 //     are dropped; only source.kind "user" opens a turn.
-//   - The response = the assistant message's TEXT parts per step, folded
-//     in order (a step that only reasons or calls tools adds no text).
-//     reasoning parts are counted, not kept: the canvas never forwards
-//     thinking downstream (same rule as the Claude Code adapter; DSH's own
-//     agent, which always declares tools, does carry it into later turns).
+//   - The final answer is the last step's assistant message only when that
+//     step carried no tool calls; earlier assistant steps (and any step that
+//     called tools) are process narration, kept apart in processText. This is
+//     DSH's own turn rule. reasoning parts are counted, not kept: the canvas
+//     never forwards thinking downstream (same rule as the Claude Code
+//     adapter; DSH's own agent, which always declares tools, does carry it
+//     into later turns).
 //   - Tool calls pair with their results by callId into atomic text
 //     attachments on the turn's node (tool/call arguments + tool/result
 //     text); a call that names a file (read / write / edit) records that
@@ -168,16 +170,24 @@ const parseArgs = (json: string | undefined): unknown => { try { return JSON.par
 interface DshTurn {
   question: string;
   response: string;
+  /** assistant commentary before the final reply (earlier steps and tool-calling steps) */
+  processText?: string;
   itemIds: string[];
   tools: RunnerTool[];
   at?: string;
   reasoningTokens?: number;
 }
 
+/** One committed assistant message as DSH records it. `toolCalls` is true
+ *  when this step carried a tool-call block; DSH's final reply is the last
+ *  step's assistant message only when that step has no tool calls. */
+interface DshAssistantStep { text: string; toolCalls: boolean }
+
 /** Streaming turn collector — one line in at a time (a DSH session can
  *  run tens of thousands of events; no path may hold it whole). */
 export class DshSessionCollector {
   private turns: DshTurn[] = [];
+  private assistantSteps: DshAssistantStep[] = [];
   private pendingTools = new Map<string, { name: string; call: string; fullCall: string; truncated: boolean; op: RunnerTool['op']; paths: string[]; url?: string; locator?: RunnerTool['locator'] }>();
   private current: DshTurn | null = null;
   private sessionId: string | null = null;
@@ -195,7 +205,16 @@ export class DshSessionCollector {
 
   private flush(): void {
     const c = this.current;
-    if (c && (c.question || c.response || c.tools.length)) this.turns.push(c);
+    const steps = this.assistantSteps;
+    this.assistantSteps = [];
+    if (c) {
+      const last = steps.at(-1);
+      const final = last && !last.toolCalls && last.text.trim() ? last : null;
+      c.response = final ? last!.text.trim() : '';
+      const earlier = steps.filter((step) => step !== final && step.text.trim()).map((step) => step.text.trim());
+      if (earlier.length) c.processText = earlier.join('\n\n');
+      if (c.question || c.response || c.processText || c.tools.length) this.turns.push(c);
+    }
     this.current = null;
   }
 
@@ -242,8 +261,10 @@ export class DshSessionCollector {
       for (const p of Array.isArray(parts) ? parts as DshPart[] : []) {
         if (p?.type === 'reasoning' && typeof p.text === 'string' && p.text) this.current.reasoningTokens = (this.current.reasoningTokens ?? 0) + countTokens(p.text);
       }
-      // text parts only; reasoning parts carry no 'text' under our reader
-      if (text) this.current.response = this.current.response ? `${this.current.response}\n\n${text}` : text;
+      // DSH's own rule for a turn: the last assistant step is the answer only
+      // when it carried no tool calls; earlier steps are process narration.
+      const toolCalls = Array.isArray(parts) && (parts as DshPart[]).some((p) => p?.type === 'tool-call');
+      this.assistantSteps.push({ text, toolCalls });
       return;
     }
     if (line.type === 'tool/call') {

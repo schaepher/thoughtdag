@@ -5,6 +5,7 @@ import { useT, fmt } from '../../i18n';
 import { copyText } from '../../lib/export';
 import { formatStamp } from '../../utils';
 import type { AgentTraceEntry } from '../../types';
+import { jsonCallRows } from '../../lib/tool-call-json';
 
 // What the agent is doing, one row per tool call, newest at the bottom.
 // The list is a fixed three-row viewport; every row opens the complete call
@@ -18,27 +19,6 @@ function statusIcon(status: AgentTraceEntry['status']) {
   if (status === 'running') return <Loader2 size={11} className="animate-spin shrink-0 text-accent" />;
   if (status === 'ok') return <Check size={11} className="shrink-0 text-emerald-600" />;
   return <X size={11} className="shrink-0 text-red-500" />;
-}
-
-/** A value as the table shows it: nested objects are one whole JSON value,
- *  never flattened into invented multi-level columns. */
-function tableValue(value: unknown): string {
-  if (value === null) return 'null';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'object') return JSON.stringify(value, null, 2);
-  return String(value);
-}
-
-/** exec_command's call content is a JSON object; everything else stays text. */
-function execCommandRows(entry: AgentTraceEntry, raw: string): [string, string][] | null {
-  if (entry.name !== 'exec_command' || !raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return Object.entries(parsed as Record<string, unknown>).map(([key, value]) => [key, tableValue(value)]);
-  } catch {
-    return null;
-  }
 }
 
 function TraceCallTable({ rows }: { rows: [string, string][] }) {
@@ -63,7 +43,7 @@ function TraceCallTable({ rows }: { rows: [string, string][] }) {
 function TraceDialog({ entry, onClose }: { entry: AgentTraceEntry; onClose: () => void }) {
   const t = useT();
   const raw = entry.fullQuery ?? entry.query ?? '';
-  const rows = useMemo(() => execCommandRows(entry, raw), [entry, raw]);
+  const rows = useMemo(() => jsonCallRows(raw), [raw]);
   const result = entry.fullResult ?? '';
   const errorSummary = entry.error && entry.error !== result ? entry.error : '';
 

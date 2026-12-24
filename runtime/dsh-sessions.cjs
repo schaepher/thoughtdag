@@ -135,6 +135,10 @@ async function listDiskSessions(home = dshHome()) {
 const findSession = async (home, name) =>
   (await findSessionFiles(home)).find((f) => f.sessionDir === name || f.sessionDir.startsWith(name));
 
+/** The newest session log for one session id, walking the store fresh: a
+ *  session created a moment ago must not hide behind the two-second memo. */
+const findSessionFile = async (home, name) => (await walkSessionDirs(home)).find((f) => f.sessionDir === name) ?? null;
+
 /** Handle the local server's `/disksessions` routes (the plugin has its own
  *  mount with live sessions alongside). Returns false when the path is not
  *  ours. */
@@ -181,5 +185,6 @@ module.exports = {
   decompressZstdToText,
   listDiskSessions,
   findSession,
+  findSessionFile,
   handleDshSessions,
 };

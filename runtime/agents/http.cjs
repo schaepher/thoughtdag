@@ -13,15 +13,17 @@ const RUNTIME_FACTORIES = {
   pi: (log) => require('./pi.cjs').createPiRuntime({ log }),
   codex: (log) => require('./codex.cjs').createCodexRuntime({ log }),
   'claude-code': (log) => require('./claude.cjs').createClaudeRuntime({ log }),
+  dsh: (log) => require('./dsh.cjs').createDshRuntime({ log }),
 };
 
-function createAgentsHttp({ workspaceRoot = path.join(os.homedir(), '.thoughtdag', 'workspaces'), log = () => {} } = {}) {
+function createAgentsHttp({ workspaceRoot = path.join(os.homedir(), '.thoughtdag', 'workspaces'), log = () => {}, exclude = [] } = {}) {
+  const factories = Object.fromEntries(Object.entries(RUNTIME_FACTORIES).filter(([name]) => !exclude.includes(name)));
   const runtimes = new Map();
   const owners = new Map();      // runId → runtime name
   const clients = new Set();     // SSE responses
   const runtime = (name = 'pi') => {
-    const key = RUNTIME_FACTORIES[name] ? name : 'pi';
-    if (!runtimes.has(key)) runtimes.set(key, RUNTIME_FACTORIES[key](log));
+    const key = factories[name] ? name : 'pi';
+    if (!runtimes.has(key)) runtimes.set(key, factories[key](log));
     return runtimes.get(key);
   };
   const broadcast = (payload) => {
@@ -48,11 +50,13 @@ function createAgentsHttp({ workspaceRoot = path.join(os.homedir(), '.thoughtdag
     try {
       if (p === '/agents/available' && method === 'GET') {
         const out = {};
-        for (const name of Object.keys(RUNTIME_FACTORIES)) out[name] = await runtime(name).available().catch(() => null);
+        for (const name of Object.keys(factories)) out[name] = await runtime(name).available().catch(() => null);
         return json(res, 200, out), true;
       }
       if (p === '/agents/models' && method === 'GET') {
-        try { return json(res, 200, await runtime(url.searchParams.get('runtime') ?? 'pi').models()), true; }
+        const name = url.searchParams.get('runtime') ?? 'pi';
+        if (!factories[name]) return json(res, 200, { installed: false, models: [], default: null }), true;
+        try { return json(res, 200, await runtime(name).models()), true; }
         catch (e) { return json(res, 200, { installed: false, models: [], default: null, error: e instanceof Error ? e.message : String(e) }), true; }
       }
       if (p === '/agents/events' && method === 'GET') {
@@ -64,7 +68,8 @@ function createAgentsHttp({ workspaceRoot = path.join(os.homedir(), '.thoughtdag
       }
       if (p === '/agents/run' && method === 'POST') {
         const r = body && typeof body === 'object' ? body : {};
-        const name = RUNTIME_FACTORIES[r.runtime] ? r.runtime : 'pi';
+        const name = factories[r.runtime] ? r.runtime : (r.runtime ? null : 'pi');
+        if (!name) return json(res, 400, { error: `unknown agent runtime: ${String(r.runtime)}` }), true;
         const runId = await runtime(name).run(r, broadcast);
         owners.set(runId, name);
         return json(res, 200, { runId }), true;
