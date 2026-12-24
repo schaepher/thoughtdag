@@ -659,14 +659,37 @@ const app = express();
 const ALLOWED_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 // Loopback ONLY by default: opt into LAN exposure explicitly with HOST=0.0.0.0.
 const HOST = process.env.HOST || '127.0.0.1';
+// A loopback service behind a reverse proxy (family gateway, same-origin app)
+// still receives the public Host. Those names are explicit: comma-separated
+// hostnames in THOUGHTDAG_TRUSTED_HOSTS, never a wildcard. The default stays
+// exactly as strict as before.
+const hostnameOf = (value) => {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (!raw) return '';
+  if (raw.startsWith('[')) {
+    const end = raw.indexOf(']');
+    return end > 0 ? raw.slice(1, end) : raw;
+  }
+  const colon = raw.lastIndexOf(':');
+  // Only a numeric port is a port; `trusted.example:abc` is a different name.
+  return colon > 0 && raw.indexOf(':') === colon && /^\d+$/.test(raw.slice(colon + 1)) ? raw.slice(0, colon) : raw;
+};
+const TRUSTED_HOSTS = new Set((process.env.THOUGHTDAG_TRUSTED_HOSTS ?? '')
+  .split(',')
+  .map(hostnameOf)
+  .filter(Boolean));
 // CORS does not cover a page that points its own domain at 127.0.0.1 (DNS
 // rebinding): the browser then treats its calls as same-origin. The Host
 // header still names that domain, so on loopback only this machine's own
-// names get through. With HOST set to a network address, which names reach
-// the proxy is the person's choice, and nothing is checked.
+// names (and explicitly trusted proxy hosts) get through. With HOST set to a
+// network address, which names reach the proxy is the person's choice.
 if (/^(127\.0\.0\.1|localhost|::1)$/i.test(HOST)) {
   const LOCAL_NAME = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
-  app.use((req, res, next) => (LOCAL_NAME.test(req.headers.host ?? '') ? next() : res.status(403).json({ error: 'This proxy answers to localhost only' })));
+  app.use((req, res, next) => {
+    const host = String(req.headers.host ?? '');
+    if (LOCAL_NAME.test(host) || TRUSTED_HOSTS.has(hostnameOf(host))) return next();
+    res.status(403).json({ error: 'This proxy answers to localhost only' });
+  });
 }
 app.use(cors({
   origin(origin, cb) {

@@ -38,6 +38,23 @@ extraction needs the local proxy's poppler).
 git clone https://github.com/chenxiachan/thoughtdag && cd thoughtdag
 npm install
 cp .env.example .env   # add at least one LLM key
-npm run server         # proxy on :3001
-npm run dev            # app on :5173
+npm run build          # dist/ for the production bundle
+SERVE_DIST="$PWD/dist" npm run server   # app + API on :3001
 ```
+
+For development, `npm run dev` serves the app on `:5173` and talks to the
+proxy on `:3001`.
+
+### Behind a reverse proxy (loopback)
+
+The proxy binds `127.0.0.1` by default and rejects any Host that is not a
+localhost name or an explicitly trusted one. When a reverse proxy forwards a
+public name (TLS / forward auth in front), list that name:
+
+```bash
+SERVE_DIST="$PWD/dist" THOUGHTDAG_TRUSTED_HOSTS=thoughtdag.cxigua.top npm run server
+```
+
+`THOUGHTDAG_TRUSTED_HOSTS` is a comma-separated allowlist, no wildcards. The
+example systemd user unit is in `deploy/thoughtdag-web.service`; it runs the
+built app on `127.0.0.1:13090`. The proxy should forward `Host` unchanged.

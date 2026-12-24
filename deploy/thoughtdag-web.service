@@ -1,0 +1,20 @@
+[Unit]
+Description=ThoughtDAG web (canvas + local proxy)
+Documentation=https://github.com/chenxiachan/thoughtdag
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/schaepher/Codes/thoughtdag
+Environment="PATH=/home/schaepher/.local/bin:/home/schaepher/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="HOST=127.0.0.1"
+Environment="PORT=13090"
+Environment="SERVE_DIST=/home/schaepher/Codes/thoughtdag/dist"
+Environment="THOUGHTDAG_TRUSTED_HOSTS=thoughtdag.cxigua.top"
+ExecStart=/home/schaepher/.local/bin/node server.mjs
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
