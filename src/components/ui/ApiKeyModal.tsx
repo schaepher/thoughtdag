@@ -75,7 +75,7 @@ export default function ApiKeyModal() {
   // alone is NOT "hosted" — the desktop shell serves same-origin from a
   // loopback address, and its bundled server reaches the bridge just fine.
   const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-  const hostedBridgeBlocked = API_BASE === '' && !isLoopback && preset.baseURL.includes('127.0.0.1');
+  const hostedBridgeBlocked = !import.meta.env.DEV && API_BASE === '' && !isLoopback && preset.baseURL.includes('127.0.0.1');
   const [key, setKey] = useState('');
   const [customURL, setCustomURL] = useState('');
   const [customName, setCustomName] = useState('');

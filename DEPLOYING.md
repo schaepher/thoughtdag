@@ -42,8 +42,9 @@ npm run build          # dist/ for the production bundle
 SERVE_DIST="$PWD/dist" npm run server   # app + API on :3001
 ```
 
-For development, `npm run dev` serves the app on `:5173` and talks to the
-proxy on `:3001`.
+For development, `npm run dev` serves the app on `:5173` and proxies `/api`
+and `/oauth` to the local proxy on `:3001`, so the browser always stays
+same-origin. `npm run dev:vite-server` starts both processes together.
 
 ### Behind a reverse proxy (loopback)
 

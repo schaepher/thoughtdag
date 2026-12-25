@@ -19,7 +19,9 @@ import { thinkingBodyFields, type ThinkingWire } from './thinking';
 // would throw all of that away for nothing. Only the hosted deployment needs
 // the direct lanes.
 const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-const isWorkerBackend = API_BASE === '' && !isLoopback;
+// Development always uses the local server (even when reached through a
+// reverse-proxied host); only the built demo worker needs the direct lanes.
+const isWorkerBackend = !import.meta.env.DEV && API_BASE === '' && !isLoopback;
 
 // Endpoints verified to allow browser CORS: OpenRouter (documented),
 // Moonshot (preflight tested against .cn with the app origin), and DeepSeek

@@ -23,8 +23,9 @@ try {
 const pick = (key, fallback) => process.env[key] || fileEnv[key] || fallback
 
 const serverPort = pick('PORT', '3001')
-// Without an explicit VITE_API_BASE, point the front end at this server's port
-const apiBase = pick('VITE_API_BASE', `http://localhost:${serverPort}`)
+// Without an explicit VITE_API_BASE, the front end uses the same-origin
+// /api and /oauth paths, which Vite's dev proxy forwards to this server.
+const apiBase = pick('VITE_API_BASE', '')
 
 // The same can be set without --port, as VITE_PORT=18092 VITE_STRICT_PORT=1
 if (process.env.VITE_PORT && !viteArgs.includes('--port')) {
