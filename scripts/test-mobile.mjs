@@ -162,13 +162,42 @@ async function phoneFlow(width, height) {
   const panelActionsBox = await page.locator('[data-panel-actions]').boundingBox();
   check(`[${tag}] panel actions move below the role row`, panelActionsBox && closeBox && panelActionsBox.y >= closeBox.y + closeBox.height - 1, JSON.stringify(bounds(panelActionsBox)));
   const panelActionText = await page.locator('[data-panel-actions]').innerText();
-  check(`[${tag}] panel actions keep readable labels on phone`, panelActionText.includes('重新生成') && panelActionText.includes('归档') && panelActionText.includes('更多'), panelActionText.replace(/\n/g, ' / '));
+  check(`[${tag}] panel actions keep only More on phone`, panelActionText.includes('更多') && !panelActionText.includes('重新生成') && !panelActionText.includes('归档'), panelActionText.replace(/\n/g, ' / '));
+  await page.locator('[data-panel-more]').click();
+  await page.waitForSelector('[data-panel-more-menu]');
+  const panelMore = page.locator('[data-panel-more-menu]');
+  const panelMoreBox = await panelMore.boundingBox();
+  check(`[${tag}] panel More menu sits inside the viewport`, panelMoreBox && panelMoreBox.x >= 0 && panelMoreBox.x + panelMoreBox.width <= width + 1 && panelMoreBox.y + panelMoreBox.height <= height + 1, JSON.stringify(bounds(panelMoreBox)));
+  const panelMoreHasRegenerate = await panelMore.getByRole('button', { name: '重新生成', exact: true }).count();
+  const panelMoreHasArchive = await panelMore.getByRole('button', { name: '归档', exact: true }).count();
+  check(`[${tag}] panel More offers regenerate and archive`, panelMoreHasRegenerate === 1 && panelMoreHasArchive === 1, `regenerate=${panelMoreHasRegenerate} archive=${panelMoreHasArchive}`);
+  await panelMore.getByRole('button', { name: '归档', exact: true }).click();
+  await page.waitForFunction((id) => window.__store.getState().nodes.find((n) => n.id === id)?.data.archived === true, qaNodeId);
+  check(`[${tag}] archiving from More takes effect`, await page.locator('[data-panel-more-menu]').count() === 0);
+  await page.locator('[data-panel-more]').click();
+  await page.waitForSelector('[data-panel-more-menu]');
+  await page.locator('[data-panel-more-menu]').getByRole('button', { name: '取消归档', exact: true }).click();
+  await page.waitForFunction((id) => window.__store.getState().nodes.find((n) => n.id === id)?.data.archived !== true, qaNodeId);
+  check(`[${tag}] restoring from More takes effect`, await page.locator('[data-panel-more-menu]').count() === 0);
   const composerBox = await page.locator('[data-followup-composer]').boundingBox();
   const composerInputBox = await page.locator('[data-followup-composer] textarea').first().boundingBox();
-  const composerActionsBox = await page.locator('[data-composer-actions]').boundingBox();
-  check(`[${tag}] composer input owns the full first row`, composerBox && composerInputBox && composerInputBox.width >= composerBox.width * 0.75, JSON.stringify({ composer: bounds(composerBox), input: bounds(composerInputBox) }));
-  check(`[${tag}] composer actions sit on their own row`, composerInputBox && composerActionsBox && composerActionsBox.y >= composerInputBox.y + composerInputBox.height - 1, JSON.stringify({ input: bounds(composerInputBox), actions: bounds(composerActionsBox) }));
+  check(`[${tag}] follow-up starts as a compact input`, await page.locator('[data-followup-composer]').getAttribute('data-composer-expanded') === 'false' && await page.locator('[data-composer-actions]').count() === 0 && composerInputBox.height <= 56, JSON.stringify({ input: bounds(composerInputBox), expanded: await page.locator('[data-followup-composer]').getAttribute('data-composer-expanded') }));
   check(`[${tag}] opening the panel does not focus the composer`, await page.evaluate(() => document.activeElement?.tagName !== 'TEXTAREA'));
+  await page.locator('[data-followup-composer] textarea').first().click();
+  await page.waitForFunction(() => document.querySelector('[data-followup-composer]')?.getAttribute('data-composer-expanded') === 'true');
+  const expandedComposerBox = await page.locator('[data-followup-composer]').boundingBox();
+  const expandedInputBox = await page.locator('[data-followup-composer] textarea').first().boundingBox();
+  const composerActionsBox = await page.locator('[data-composer-actions]').boundingBox();
+  check(`[${tag}] composer input owns the full first row`, expandedComposerBox && expandedInputBox && expandedInputBox.width >= expandedComposerBox.width * 0.75, JSON.stringify({ composer: bounds(expandedComposerBox), input: bounds(expandedInputBox) }));
+  check(`[${tag}] composer actions sit on their own row`, expandedInputBox && composerActionsBox && composerActionsBox.y >= expandedInputBox.y + expandedInputBox.height - 1, JSON.stringify({ input: bounds(expandedInputBox), actions: bounds(composerActionsBox) }));
+  await page.locator('[data-followup-composer] textarea').first().fill('草稿');
+  await page.locator('[data-response-body]').first().click({ position: { x: 8, y: 8 } });
+  await page.waitForTimeout(150);
+  check(`[${tag}] a non-empty draft keeps the composer open`, await page.locator('[data-followup-composer]').getAttribute('data-composer-expanded') === 'true' && await page.locator('[data-followup-composer] textarea').first().inputValue() === '草稿');
+  await page.locator('[data-followup-composer] textarea').first().fill('');
+  await page.locator('[data-response-body]').first().click({ position: { x: 8, y: 8 } });
+  await page.waitForFunction(() => document.querySelector('[data-followup-composer]')?.getAttribute('data-composer-expanded') === 'false');
+  check(`[${tag}] an empty composer collapses after tapping outside`, await page.locator('[data-composer-actions]').count() === 0);
   await page.evaluate(() => {
     const panel = document.querySelector('[data-focus-panel]');
     const paragraph = [...(panel?.querySelectorAll('[data-response-body] p') ?? [])].find((p) => (p.textContent ?? '').trim().length > 12);
@@ -288,6 +317,11 @@ async function desktopFlow() {
   const panelBox = await page.locator('[data-focus-panel]').boundingBox();
   check('[desktop] panel remains a right-side overlay', panelBox && panelBox.x > 500 && panelBox.width < 900, JSON.stringify(bounds(panelBox)));
   check('[desktop] minimap remains available', await page.locator('.react-flow__minimap').count() === 1);
+  check('[desktop] direct regenerate and archive stay in the action strip', await page.locator('[data-panel-regenerate]').isVisible() && await page.locator('[data-panel-archive]').isVisible());
+  check('[desktop] the follow-up composer stays fully open', await page.locator('[data-followup-composer]').getAttribute('data-composer-expanded') === 'true' && await page.locator('[data-composer-actions]').isVisible());
+  await page.locator('[data-panel-more]').click();
+  await page.waitForSelector('[data-panel-more-menu]');
+  check('[desktop] phone-only More entries do not appear', !(await page.locator('[data-panel-menu-regenerate]').isVisible()) && !(await page.locator('[data-panel-menu-archive]').isVisible()));
   await context.close();
 }
 

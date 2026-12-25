@@ -46,9 +46,13 @@ export default function FollowUpInput({
     useUiStore.getState().setDraft(draftKey, v);
   };
   const [continueInheritAttachments, setContinueInheritAttachments] = useState(true);
+  const [composerExpanded, setComposerExpanded] = useState(() => !isMobile || !!continueInput);
   const mention = useMentions(nodeId);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<Attachment[]>([]);
+  // Staged context must never sit behind a collapsed composer.
+  const showDetails = !isMobile || composerExpanded || !!continueInput || !!branchContext || pendingAttachments.length > 0;
+  const rootRef = useRef<HTMLDivElement>(null);
   const continueRef = useRef<HTMLTextAreaElement>(null);
   const autoGrow = (el: HTMLTextAreaElement) => {
     el.style.height = 'auto';
@@ -104,6 +108,21 @@ export default function FollowUpInput({
      
   }, [nodeId, branchContext, isMobile]);
 
+  // Collapse only after tapping outside an empty composer. A blur handler
+  // would fold the toolbar while the user is picking a file, choosing an IME
+  // candidate, or moving between its own controls.
+  useEffect(() => {
+    if (!isMobile || !composerExpanded) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current?.contains(e.target as Node)) return;
+      if (continueInput || branchContext || pendingAttachments.length > 0) return;
+      setPreviewOpen(false);
+      setComposerExpanded(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [isMobile, composerExpanded, continueInput, branchContext, pendingAttachments.length]);
+
   const submit = () => {
     if (!continueInput.trim()) return;
     addQuestion(continueInput.trim(), {
@@ -121,9 +140,9 @@ export default function FollowUpInput({
   };
 
   return (
-    <div className="relative shrink-0 px-3 pb-3 pt-1 max-md:px-2 max-md:pb-2">
+    <div ref={rootRef} className="relative shrink-0 px-3 pb-3 pt-1 max-md:px-2 max-md:pb-2">
       {/* Context preview popover */}
-      {previewOpen && (
+      {showDetails && previewOpen && (
         <div className="absolute bottom-full left-3 right-3 mb-1.5 bg-card border border-line rounded-xl shadow-lg max-h-72 overflow-y-auto py-1.5 animate-fade-in z-30">
           <div className="px-3 py-1.5 border-b border-line">
             <span className="text-2xs text-ink-faint font-medium">{t('followup.contextTitle')}</span>
@@ -152,17 +171,19 @@ export default function FollowUpInput({
 
       <div className="panel-card px-3.5 pt-2 pb-2.5">
       {/* Context summary line */}
-      <button
-        onClick={() => setPreviewOpen((v) => !v)}
-        className="flex items-center gap-1 text-2xs text-ink-faint hover:text-ink-muted transition-colors mb-1.5"
-        title={t('followup.previewTitle')}
-      >
-        <ChevronUp size={12} strokeWidth={1.75} className={`transition-transform ${previewOpen ? 'rotate-180' : ''}`} />
-        {fmt(t('followup.willSend'), { n: preview.totalTokens, m: preview.items.length })}{preview.fileCount > 0 ? fmt(t('followup.files'), { k: preview.fileCount }) : ''}
-      </button>
+      {showDetails && (
+        <button
+          onClick={() => setPreviewOpen((v) => !v)}
+          className="flex items-center gap-1 text-2xs text-ink-faint hover:text-ink-muted transition-colors mb-1.5"
+          title={t('followup.previewTitle')}
+        >
+          <ChevronUp size={12} strokeWidth={1.75} className={`transition-transform ${previewOpen ? 'rotate-180' : ''}`} />
+          {fmt(t('followup.willSend'), { n: preview.totalTokens, m: preview.items.length })}{preview.fileCount > 0 ? fmt(t('followup.files'), { k: preview.fileCount }) : ''}
+        </button>
+      )}
 
       {/* Selected text staged as branch context — submit explores from it */}
-      {branchContext && (
+      {showDetails && branchContext && (
         <div className="text-xs pl-3 py-1.5 pr-2 mb-1.5 border-l-2 border-warm bg-warm/10 rounded-r text-ink-muted flex items-start gap-1.5">
           <span className="text-warm font-medium shrink-0"><GitBranch size={13} strokeWidth={1.75} className="inline" /> {t('node.exploringFrom')}</span>
           <span className="flex-1 min-w-0 truncate">&ldquo;{branchContext.slice(0, 90)}{branchContext.length > 90 ? '…' : ''}&rdquo;</span>
@@ -173,7 +194,7 @@ export default function FollowUpInput({
       )}
 
       {/* Attachments staged for the NEXT follow-up node */}
-      {pendingAttachments.length > 0 && (
+      {showDetails && pendingAttachments.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mb-1.5">
           {pendingAttachments.map((att) => (
             <span key={att.id} className="inline-flex items-center gap-1 text-2xs bg-wash text-ink-muted px-2 py-1 rounded-full">
@@ -191,7 +212,9 @@ export default function FollowUpInput({
       <MentionSurface m={mention} text={continueInput} setText={setContinueInput} />
       <div
         data-followup-composer
+        data-composer-expanded={showDetails ? 'true' : 'false'}
         className="flex flex-wrap items-end gap-2 bg-wash rounded-xl px-4 py-2.5 transition-shadow focus-within:ring-1 focus-within:ring-accent/40 md:flex-nowrap max-md:px-3"
+        onClick={() => { if (!showDetails) continueRef.current?.focus(); }}
         onDrop={(e) => { e.preventDefault(); e.stopPropagation(); void addFiles(e.dataTransfer.files); }}
         onDragOver={(e) => e.preventDefault()}
       >
@@ -199,6 +222,7 @@ export default function FollowUpInput({
           ref={(el) => { continueRef.current = el; mention.bindAnchor(el); }}
           rows={1}
           value={continueInput}
+          onFocus={(e) => { if (isMobile) setComposerExpanded(true); autoGrow(e.currentTarget); }}
           onChange={(e) => { setContinueInput(e.target.value); mention.track(e.target.value, e.target.selectionStart ?? e.target.value.length); autoGrow(e.target); }}
           onKeyDown={(e) => {
             if (mention.invokeKey(e)) return; // @-picker owns the key
@@ -221,7 +245,7 @@ export default function FollowUpInput({
         />
         <input ref={fileRef} type="file" accept={FILE_INPUT_ACCEPT} multiple className="hidden"
           onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ''; }} />
-        <div data-composer-actions className="flex flex-wrap items-center gap-1 w-full min-w-0 md:w-auto md:shrink-0 md:flex-nowrap">
+        {showDetails && <div data-composer-actions className="flex flex-wrap items-center gap-1 w-full min-w-0 md:w-auto md:shrink-0 md:flex-nowrap">
           <SearchToggles />
           <ThinkingChip iconOnly modelHint={nodes.find((n) => n.id === nodeId)?.data.model} />
           <button
@@ -238,14 +262,14 @@ export default function FollowUpInput({
           >
             <Send size={18} strokeWidth={1.75} />
           </button>
-        </div>
+        </div>}
       </div>
-      <div className="flex gap-4 mt-1.5 px-1">
+      {showDetails && <div className="flex gap-4 mt-1.5 px-1">
         <label className="flex items-center gap-2 text-xs text-ink-muted cursor-pointer select-none">
           <input type="checkbox" checked={continueInheritAttachments} onChange={(e) => setContinueInheritAttachments(e.target.checked)} className="rounded border-line text-accent focus:ring-accent w-3 h-3" />
           {t('followup.inheritAttachments')}
         </label>
-      </div>
+      </div>}
       </div>
     </div>
   );

@@ -62,7 +62,7 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
   }, [menuOpen]);
 
   const iconBtn = 'text-ink-faint hover:text-ink hover:bg-line/50 rounded-lg w-8 h-8 max-md:w-auto max-md:h-10 max-md:px-3 max-md:gap-1.5 max-md:text-xs max-md:font-medium flex items-center justify-center transition-colors';
-  const menuItem = 'w-full text-left px-3 py-2 text-xs text-ink-muted hover:bg-wash transition-colors flex items-center gap-2';
+  const menuItem = 'w-full text-left px-3 py-2 text-xs text-ink-muted hover:bg-wash transition-colors flex items-center gap-2 max-md:min-h-10';
 
   return (
     <div className="relative flex items-center gap-1 shrink-0 max-md:w-full max-md:flex-wrap max-md:gap-2">
@@ -77,21 +77,23 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
         </button>
       ) : !specialNode ? (
         <button
+          data-panel-regenerate
           onClick={() => void rerunNode(nodeId, {})}
           disabled={isLoading}
           title={isLoading ? t('node.generatingTitle') : t('common.regenerate')}
-          className={`${iconBtn} disabled:opacity-25 disabled:cursor-not-allowed`}
+          className={`${iconBtn} max-md:hidden disabled:opacity-25 disabled:cursor-not-allowed`}
         >
           <RefreshCw size={16} strokeWidth={1.75} className={isLoading ? 'animate-spin' : ''} />
           <span className="md:hidden">{t('common.regenerate')}</span>
         </button>
       ) : null}
       <button
+        data-panel-archive
         onClick={() => setArchived([nodeId], !isArchived)}
         title={isArchived ? t('archive.restoreTitle') : t('archive.title')}
         className={isArchived
-          ? 'text-amber-600 bg-amber-500/10 rounded-lg w-8 h-8 max-md:w-auto max-md:h-10 max-md:px-3 max-md:gap-1.5 max-md:text-xs max-md:font-medium flex items-center justify-center transition-colors'
-          : iconBtn}
+          ? 'text-amber-600 bg-amber-500/10 rounded-lg w-8 h-8 flex items-center justify-center transition-colors max-md:hidden'
+          : `${iconBtn} max-md:hidden`}
       >
         {isArchived ? <ArchiveRestore size={16} strokeWidth={1.75} /> : <Archive size={16} strokeWidth={1.75} />}
         <span className="md:hidden">{isArchived ? t('archive.restore') : t('archive.label')}</span>
@@ -101,12 +103,40 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
       </div>
 
       <div ref={menuRef} className="relative max-md:ml-auto">
-        <button onClick={() => setMenuOpen((v) => !v)} title={t('panel.more')} className={`${iconBtn} ${menuOpen ? 'bg-line/50 text-ink' : ''}`}>
+        <button
+          data-panel-more
+          onClick={() => setMenuOpen((v) => !v)}
+          title={t('panel.more')}
+          aria-expanded={menuOpen}
+          className={`${iconBtn} ${menuOpen ? 'bg-line/50 text-ink' : ''}`}
+        >
           <Ellipsis size={17} strokeWidth={1.75} />
           <span className="md:hidden">{t('mobile.more')}</span>
         </button>
         {menuOpen && (
-          <div className="absolute right-0 top-full mt-1 bg-card border border-line rounded-xl shadow-lg py-1 w-[210px] z-30 animate-fade-in">
+          <div data-panel-more-menu className="absolute right-0 top-full mt-1 bg-card border border-line rounded-xl shadow-lg py-1 w-[210px] z-30 animate-fade-in">
+            <div className="md:hidden">
+              {!specialNode && !isLoading && (
+                <button
+                  data-panel-menu-regenerate
+                  className={menuItem}
+                  onClick={() => { setMenuOpen(false); void rerunNode(nodeId, {}); }}
+                  title={t('common.regenerate')}
+                >
+                  <RefreshCw size={15} strokeWidth={1.75} /> {t('common.regenerate')}
+                </button>
+              )}
+              <button
+                data-panel-menu-archive
+                className={menuItem}
+                onClick={() => { setMenuOpen(false); setArchived([nodeId], !isArchived); }}
+                title={isArchived ? t('archive.restoreTitle') : t('archive.title')}
+              >
+                {isArchived ? <ArchiveRestore size={15} strokeWidth={1.75} /> : <Archive size={15} strokeWidth={1.75} />}
+                {isArchived ? t('archive.restore') : t('archive.label')}
+              </button>
+              <div className="border-t border-line my-1" />
+            </div>
             {!specialNode && (
               <button className={menuItem} onClick={() => { setMenuOpen(false); setFanOutOpen(true); }} title={t('fanout.entryTitle')}>
                 <Split size={15} strokeWidth={1.75} /> {t('fanout.entry')}
