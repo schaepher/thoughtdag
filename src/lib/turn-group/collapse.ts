@@ -1,4 +1,5 @@
 import type { ThoughtData, ThoughtEdge, ThoughtNode } from '../../types';
+import { LAYOUT_V_GAP } from '../constants';
 import { groupStatus, toGroupCard } from './projection';
 import type { GroupPlan, TurnGroup, TurnRef } from './types';
 
@@ -143,4 +144,69 @@ export function collapseTurnGroups(
   }
 
   return { nodes: outNodes, edges: outEdges, hiddenTurnIds, turnToGroupNode, groupNodes, groupIdByNodeId };
+}
+
+/**
+ * The last group stays as individual turn nodes, but an imported long chain
+ * may have been folded into a new column at the tail. Those tail nodes land
+ * above the chain instead of below it. When the group is one simple
+ * structural chain, return the positions needed to continue it downward in
+ * the first node's column. A branched or non-chain group is left untouched.
+ */
+export function straightenLastGroup(
+  nodes: ThoughtNode[],
+  edges: ThoughtEdge[],
+  plan: GroupPlan,
+  turns: TurnRef[],
+): Map<string, { x: number; y: number }> | null {
+  const lastGroup = plan.groups[plan.groups.length - 1];
+  if (!lastGroup) return null;
+
+  const members = turns.filter((t) => t.seq >= lastGroup.startSeq && t.seq <= lastGroup.endSeq);
+  if (members.length < 2) return null;
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const memberNodes = members.map((t) => nodeById.get(t.id));
+  if (memberNodes.some((n) => !n)) return null;
+  const chain = memberNodes as ThoughtNode[];
+  const memberIds = new Set(chain.map((n) => n.id));
+
+  // Only an unbranched sequential path may be straightened; cross-link and
+  // watch edges do not make the turn chain a branch.
+  const structural = edges.filter((e) => !e.data?.isCrossLink && !e.data?.isWatch
+    && memberIds.has(e.source) && memberIds.has(e.target));
+  if (structural.length !== chain.length - 1) return null;
+  const pairs = new Set(structural.map((e) => `${e.source}\u0000${e.target}`));
+  for (let i = 0; i < chain.length - 1; i++) {
+    if (!pairs.has(`${chain[i].id}\u0000${chain[i + 1].id}`)) return null;
+  }
+
+  const first = chain[0];
+  let prefixEnd = 1;
+  while (prefixEnd < chain.length
+    && chain[prefixEnd].position.x === first.position.x
+    && chain[prefixEnd].position.y > chain[prefixEnd - 1].position.y) {
+    prefixEnd++;
+  }
+  if (prefixEnd === chain.length) return null;
+
+  const diffs: number[] = [];
+  let maxHeight = 0;
+  for (let i = 0; i < chain.length; i++) {
+    if (i > 0 && chain[i].position.x === chain[i - 1].position.x) {
+      const dy = chain[i].position.y - chain[i - 1].position.y;
+      if (dy > 0) diffs.push(dy);
+    }
+    maxHeight = Math.max(maxHeight, chain[i].measured?.height ?? 0);
+  }
+  if (diffs.length === 0) return null;
+  const step = Math.max(Math.max(...diffs), maxHeight + LAYOUT_V_GAP);
+  const lastPrefixY = chain[prefixEnd - 1].position.y;
+
+  const moves = new Map<string, { x: number; y: number }>();
+  for (let i = prefixEnd; i < chain.length; i++) {
+    const next = { x: first.position.x, y: lastPrefixY + (i - prefixEnd + 1) * step };
+    const current = chain[i].position;
+    if (current.x !== next.x || current.y !== next.y) moves.set(chain[i].id, next);
+  }
+  return moves.size > 0 ? moves : null;
 }

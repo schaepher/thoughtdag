@@ -54,6 +54,7 @@ const {
   makeNativeFork, nativeAnchorOf, displaySeqBaseForFork,
   collectCanvasTurns, groupingSessionId,
   collapseTurnGroups, TURN_GROUP_NODE_PREFIX,
+  straightenLastGroup,
 } = m;
 
 let pass = 0, fail = 0;
@@ -242,6 +243,41 @@ check('group size clamps to 1..100', clampGroupSize(0) === 1 && clampGroupSize(1
       const r = collapseTurnGroups(oneNodes, oneEdges, one, oneTurns);
       return r.nodes.length === 20 && r.edges.length === 19 && r.groupNodes.size === 0;
     })());
+}
+
+// ── last group layout: a fold-split tail is one top-to-bottom chain ──
+{
+  const folded = (i) => ({
+    id: `f${i}`, type: 'thought', measured: { width: 520, height: 200 },
+    position: { x: Math.floor((i - 1) / 22) * 720, y: ((i - 1) % 22) * 336 },
+    data: {
+      question: `q${i}`, response: `r${i}`, responses: [`r${i}`], responseIndex: 0,
+      isLoading: false, isCollapsed: false, isEditing: false, isEditingResponse: false,
+      tokenCount: 0, highlights: [], highlightMode: 'tag',
+      attachments: [], excludedAttachmentIds: [], includedAttachmentIds: [],
+      roleMode: 'inherit', isRoot: i === 1, isBranch: false,
+      importSource: { runner: 'dsh', sessionId: 'session-fold', itemIds: [] },
+    },
+  });
+  const nodes = Array.from({ length: 112 }, (_, i) => folded(i + 1));
+  const edges = Array.from({ length: 111 }, (_, i) => ({
+    id: `fe${i + 1}`, source: `f${i + 1}`, target: `f${i + 2}`,
+  }));
+  const turns = collectCanvasTurns(nodes, { sessionId: 'session-fold' });
+  const plan = emptyPlan('session-fold', 20);
+  for (const turn of turns) appendTurn(plan, turn);
+  const moves = straightenLastGroup(nodes, edges, plan, turns);
+  check('canvas: the last group moves its fold-split tail below the column',
+    moves?.get('f111')?.x === 2880 && moves?.get('f111')?.y === 7392
+    && moves?.get('f112')?.x === 2880 && moves?.get('f112')?.y === 7728 && moves.size === 2,
+    JSON.stringify(moves ? [...moves] : moves));
+  check('canvas: straightened tail is idempotent',
+    (() => {
+      const moved = nodes.map((n) => moves?.get(n.id) ? { ...n, position: moves.get(n.id) } : n);
+      return straightenLastGroup(moved, edges, plan, turns) === null;
+    })());
+  check('canvas: a branched last group is not force-straightened',
+    straightenLastGroup(nodes, [...edges, { id: 'branch', source: 'f105', target: 'f108' }], plan, turns) === null);
 }
 
 // ── AC-08/09 fork eligibility + idempotency ──

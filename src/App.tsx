@@ -99,7 +99,7 @@ import { TimelineBar } from './components/ui/TimelineBar';
 import TimelineOverviewModal from './components/ui/TimelineOverviewModal';
 import TurnGroupsPanel from './components/TurnGroupsPanel';
 import { useTurnGroups } from './lib/turn-group/use-turn-groups';
-import { collapseTurnGroups, identityTurnGraph, isTurnGroupNodeId } from './lib/turn-group/collapse';
+import { collapseTurnGroups, identityTurnGraph, isTurnGroupNodeId, straightenLastGroup } from './lib/turn-group/collapse';
 import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
 import { phoneNodeZoom, useIsMobile } from './lib/use-mobile';
 
@@ -319,6 +319,25 @@ function Canvas() {
     () => (isParadigm ? identityTurnGraph(nodes, edges) : collapseTurnGroups(nodes, edges, turnGroups.plan, turnGroups.turns)),
     [isParadigm, nodes, edges, turnGroups.plan, turnGroups.turns],
   );
+  const straightenedLastGroup = useRef<string | null>(null);
+  const lastTurnGroup = turnGroups.plan.groups[turnGroups.plan.groups.length - 1];
+  const lastTurnGroupKey = !isParadigm && lastTurnGroup && turnGroups.plan.groups.length > 1
+    ? `${turnGroups.projectId}:${lastTurnGroup.id}`
+    : null;
+  // Imported long chains are laid out in columns that can fold the tail
+  // upward into a new column. Keep the active group one downward chain,
+  // once per group, so a user's later drag is not pulled back.
+  useEffect(() => {
+    if (!lastTurnGroupKey || straightenedLastGroup.current === lastTurnGroupKey) return;
+    straightenedLastGroup.current = lastTurnGroupKey;
+    const moves = straightenLastGroup(nodes, edges, turnGroups.plan, turnGroups.turns);
+    if (!moves) return;
+    const next = nodes.map((n) => {
+      const position = moves.get(n.id);
+      return position ? { ...n, position } : n;
+    });
+    useStore.getState().setNodes(next);
+  }, [lastTurnGroupKey, nodes, edges, turnGroups.plan, turnGroups.turns]);
   const locateNode = useCallback((nodeId: string) => {
     // A turn inside a collapsed group is not on the canvas: locate its
     // group node instead and bring that group up in the panel.
