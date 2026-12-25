@@ -1,7 +1,7 @@
-import type { ThoughtNode, ThoughtEdge, Attachment, ToolOp, AgentTraceEntry } from '../../types';
+import type { ThoughtNode, ThoughtEdge, Attachment, ToolOp, AgentTraceEntry, ToolSummaryEntry, AgentRuntime } from '../../types';
 import { makeNode } from '../import-chat';
 import { autoLayout } from '../layout';
-import { generateId } from '../../utils';
+import { generateId, countTokens } from '../../utils';
 import { conclusionOf } from '../turn-insight';
 
 // Shared projection pieces for runner session adapters. Every runner's
@@ -47,6 +47,12 @@ export interface SubagentRun {
   at?: string;
   /** the text the child's own transcript opens with, for pairing it with its file */
   match?: string;
+  /** the child's own session id, once its transcript was adopted */
+  sessionId?: string;
+  /** the child session's working directory, when its header names one */
+  cwd?: string;
+  /** the child's narration steps, shown in the Process card */
+  processTexts?: string[];
 }
 
 /** A subagent's transcript on disk, offered to its parent conversation before the parent builds. */
@@ -74,6 +80,8 @@ export interface RunnerTurn {
   reasoningTokens?: number;
   /** assistant commentary, when the runner separates it from the final answer */
   processText?: string;
+  /** more than one narration step (subagent transcripts feed several turns) */
+  processTexts?: string[];
 }
 
 // Tool names → what they DID. Deterministic, runner-neutral: the same
@@ -166,6 +174,32 @@ export function processTracesFromTools(tools: RunnerTool[], at?: string): AgentT
   });
 }
 
+/** The turn's tool fingerprint as data: names, counts, what each did and
+ *  the files it touched. Built from the runner's own calls; the full text
+ *  stays out of the canvas state. */
+export function toolSummaryFromTools(tools: RunnerTool[]): ToolSummaryEntry[] {
+  const byName = new Map<string, ToolSummaryEntry>();
+  for (const tool of tools) {
+    const key = `${tool.name}\u0000${tool.op ?? ''}`;
+    let entry = byName.get(key);
+    if (!entry) {
+      entry = { name: tool.name, count: 0, ...(tool.op ? { op: tool.op } : {}) };
+      byName.set(key, entry);
+    }
+    entry.count += 1;
+    if (tool.paths?.length) {
+      entry.paths = [...new Set([...(entry.paths ?? []), ...tool.paths])];
+    }
+  }
+  return [...byName.values()];
+}
+
+/** Token weight of every call + result in the turn, matching the cost the
+ *  attachments carried before the full records left the canvas state. */
+export function toolTokenCountOf(tools: RunnerTool[]): number {
+  return tools.reduce((sum, tool) => sum + countTokens(`[call] ${tool.call}\n[result]\n${tool.result}`), 0);
+}
+
 export function toolAttachments(turn: Pick<RunnerTurn, 'tools'>): Attachment[] {
   return turn.tools.map((tool): Attachment => ({
     id: generateId(),
@@ -182,12 +216,25 @@ export function toolAttachments(turn: Pick<RunnerTurn, 'tools'>): Attachment[] {
  *  downstream context until the person turns them on (an agent's tool
  *  traffic runs many times its answer; the files it touched still travel
  *  as one pointer line), and the thinking it spent, as a count. */
-export function seatTurnWork(node: ThoughtNode, turn: Pick<RunnerTurn, 'tools' | 'reasoningTokens'> & Partial<Pick<RunnerTurn, 'processText' | 'at'>>): void {
-  node.data.attachments = toolAttachments(turn);
-  node.data.excludedAttachmentIds = node.data.attachments.map((a) => a.id);
+export function seatTurnWork(node: ThoughtNode, turn: Pick<RunnerTurn, 'tools' | 'reasoningTokens'> & Partial<Pick<RunnerTurn, 'processText' | 'processTexts' | 'at'>>): void {
+  // The canvas keeps the turn's tool FINGERPRINT, not its full traffic: a
+  // store with hundreds of sessions otherwise parks gigabytes of call/result
+  // text in the page. The summary feeds the card's glyphs, footprint and
+  // composition; the full records are fetched when the node is opened.
+  const tools = turn.tools ?? [];
+  const summary = toolSummaryFromTools(tools);
+  if (summary.length) node.data.toolSummary = summary;
+  if (tools.length) {
+    node.data.toolTokenCount = toolTokenCountOf(tools);
+    node.data.toolDetailsDeferred = true;
+  }
+  if (node.data.toolForwarded === undefined) node.data.toolForwarded = false;
   if (turn.reasoningTokens) node.data.reasoningTokens = [turn.reasoningTokens];
   if (turn.processText) node.data.processText = turn.processText;
-  const traces = processTracesFromTools(turn.tools, turn.at);
+  if (turn.processTexts?.length) node.data.processTexts = turn.processTexts;
+  // Only failures keep their trace on the canvas; a successful step's full
+  // call/result is deferred like the rest.
+  const traces = processTracesFromTools(tools, turn.at).filter((t) => t.status === 'error');
   if (traces.length) node.data.processTraces = traces;
 }
 
@@ -204,6 +251,13 @@ export function adoptSubagentSessions(turns: RunnerTurn[], subs: SubagentSession
     used.add(sub);
     const tools = sub.turns.flatMap((t) => t.tools);
     if (tools.length) run.tools = tools;
+    const processTexts = sub.turns.flatMap((t) => [
+      ...(t.processText ? [t.processText] : []),
+      ...(t.processTexts ?? []),
+    ]).filter((x) => x.trim());
+    if (processTexts.length) run.processTexts = processTexts;
+    if (!run.sessionId) run.sessionId = sub.sessionId;
+    if (!run.cwd && sub.cwd) run.cwd = sub.cwd;
     if (!run.output.trim()) run.output = sub.turns.map((t) => t.response).filter((r) => r.trim()).at(-1) ?? '';
     if (!run.itemIds.includes(sub.sessionId)) run.itemIds.push(sub.sessionId);
     if (!run.at && sub.at) run.at = sub.at;
@@ -243,8 +297,15 @@ export function attachSubagentBranches(
     const node = makeNode(`[${run.agent}] ${run.task}`.trim(), run.output, false);
     node.data.isBranch = true;
     node.data.importSource = { runner, sessionId, itemIds: run.itemIds, ...(cwd ? { cwd } : {}), subagent: { agent: run.agent, of: turn.itemIds[0] ?? '' } };
+    if (run.sessionId) {
+      // the child's OWN file, not the parent's: the detail card names and
+      // reads the child session, never the conversation that spawned it
+      node.data.agentSession = { runtime: runner as AgentRuntime, sessionId: run.sessionId, sessionFile: null, cwd: run.cwd ?? cwd ?? '' };
+    }
     node.data.source = { question: node.data.question, response: node.data.response };
-    if (run.tools?.length) seatTurnWork(node, { tools: run.tools });
+    if (run.tools?.length || run.processTexts?.length) {
+      seatTurnWork(node, { tools: run.tools ?? [], processTexts: run.processTexts, ...(run.processTexts?.length ? { processText: run.processTexts.join('\n\n') } : {}) });
+    }
     seedPlaque(node);
     nodes.push(node);
     kids.push(node);

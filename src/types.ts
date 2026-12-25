@@ -34,6 +34,16 @@ export interface Attachment {
 /** What a tool call DID, classified from its name across runners. */
 export type ToolOp = 'read' | 'write' | 'edit' | 'run' | 'search' | 'fetch' | 'agent' | 'other';
 
+/** One tool name's share of a turn: how many times it ran, what it did and
+ *  which files it touched. The full call/result never rides on the canvas
+ *  state; it is read from the source session when the node is opened. */
+export interface ToolSummaryEntry {
+  name: string;
+  count: number;
+  op?: ToolOp;
+  paths?: string[];
+}
+
 /** One word of a ladder's abstract; `space` when the source had whitespace after it. */
 export interface LadderToken { t: string; space?: boolean }
 /** A ladder level item: an index into the abstract's tokens, or a free-text word (a written level, or a local ladder's), carrying its trailing space. */
@@ -279,12 +289,30 @@ export interface ThoughtData extends Record<string, unknown> {
   /** The current version's process narration (assistant commentary), kept
       out of the formal answer and shown in the Process card. */
   processText?: string;
+  /** Subagent narration, one entry per assistant step read from the child
+      transcript (imported runs). */
+  processTexts?: string[];
   /** Transient: uncommitted assistant text streaming before the runtime knows
       whether it is process narration or the final answer. */
   liveText?: string;
   /** The current version's tool steps, full call and result kept for the
       detail dialog and surviving the turn. */
   processTraces?: AgentTraceEntry[];
+  /** What the turn's tool steps were, without keeping every call/result:
+      names, counts, touched files and token weight. The card's fingerprint,
+      footprint and composition read this summary. */
+  toolSummary?: ToolSummaryEntry[];
+  /** Token weight of the turn's tool records (calls + results). */
+  toolTokenCount?: number;
+  /** True when the complete tool records live only in the source session
+      file and are fetched when the node is opened. */
+  toolDetailsDeferred?: boolean;
+  /** Does this turn's tool record go downstream? Absent means no. */
+  toolForwarded?: boolean;
+  /** Transient: full tool steps loaded for the open node. */
+  toolDetails?: AgentTraceEntry[];
+  /** Transient: whether the open node's details were already asked for. */
+  toolDetailsLoaded?: boolean;
   /** A note cited from the why layer: which agent's turn or memory entry
       it quotes. Provenance for the reader; the note's text is the quote. */
   recallSource?: { kind: 'turn' | 'memory'; runner: string; session: string; turn: number; title: string; file: string; at?: string; open: string; cwd: string };

@@ -1,4 +1,5 @@
 import type { ImportableConversation } from '../import-chat';
+import type { RunnerTurn } from './shared';
 
 // Runner session dispatch: each adapter probes the text and answers null
 // when the shape isn't its own. Order is by strictness of the signature
@@ -44,6 +45,50 @@ export async function streamRunnerConversation(
   }
   if (carry) { cc.feedLine(carry); codex.feedLine(carry); dsh.feedLine(carry); pi.feedLine(carry); }
   return cc.toConversation() ?? codex.toConversation() ?? dsh.toConversation() ?? pi.toConversation();
+}
+
+/** Detail-road parser for a KNOWN runner: one collector, not all four.
+ *  Returns its turns so the caller can pick the one node's tools without
+ *  building a whole conversation graph. */
+export async function collectRunnerTurns(
+  runner: string,
+  read: () => Promise<string | null>,
+): Promise<{ sessionId?: string; cwd?: string; turns: RunnerTurn[] } | null> {
+  type Finish = { sessionId?: string; cwd?: string; turns: RunnerTurn[] };
+  type Collecting = { feedLine(raw: string): void; finish(): Finish | null };
+  const mk = async (): Promise<Collecting | null> => {
+    if (runner === 'claude-code') {
+      const { ClaudeSessionCollector } = await import('./claude-code-session');
+      return new ClaudeSessionCollector() as unknown as Collecting;
+    }
+    if (runner === 'codex') {
+      const { CodexSessionCollector } = await import('./codex-session');
+      return new CodexSessionCollector() as unknown as Collecting;
+    }
+    if (runner === 'dsh') {
+      const { DshSessionCollector } = await import('./dsh-session');
+      return new DshSessionCollector() as unknown as Collecting;
+    }
+    if (runner === 'pi') {
+      const { PiSessionCollector } = await import('./pi-session');
+      return new PiSessionCollector() as unknown as Collecting;
+    }
+    return null;
+  };
+  const collector = await mk();
+  if (!collector) return null;
+  let carry = '';
+  for (let chunk = await read(); chunk !== null; chunk = await read()) {
+    if (!chunk) continue;
+    const text = carry + chunk;
+    const lines = text.split('\n');
+    carry = lines.pop() ?? '';
+    for (const ln of lines) collector.feedLine(ln);
+  }
+  if (carry) collector.feedLine(carry);
+  const s = collector.finish();
+  if (!s) return null;
+  return { ...(s.sessionId ? { sessionId: s.sessionId } : {}), ...(s.cwd ? { cwd: s.cwd } : {}), turns: s.turns };
 }
 
 /** Harvest dispatch: whichever adapter recognizes the session builds the

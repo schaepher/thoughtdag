@@ -1,6 +1,6 @@
 import { toast } from '../ui-store';
 import { t, fmt } from '../../i18n';
-import { identityFromHead } from './discover';
+import { identityFromHead, scanSessions } from './discover';
 import { withSubagents } from './subagents';
 
 // The live mirror, phase one of the listener: when the file behind the
@@ -69,10 +69,32 @@ export function startLiveMirror(): void {
       const { useProjects, subscribedSessionIds } = await import('../../store/projects');
       const { activeId, projects } = useProjects.getState();
       const activeMeta = projects.find((p) => p.id === activeId);
-      const head = await bridge.head(ev.rootKey, ev.rel, 262144).catch(() => '');
+      let target = { rootKey: ev.rootKey, rel: ev.rel };
+      let head = await bridge.head(target.rootKey, target.rel, 262144).catch(() => '');
       if (!head) return true;
-      const sid = identityFromHead(head);
+      let sid = identityFromHead(head);
       if (!sid) return true;
+
+      // A subagent's own file moving is a change to its PARENT's turn. The
+      // atlas's card list names the parent; retarget the refresh there so the
+      // branch card (its tools and narration) updates in place.
+      const cards = await scanSessions().catch(() => []);
+      const card = cards.find((c) => c.sessionId === sid);
+      if (card?.subagent && card.parentSessionId) {
+        const parentCard = cards.find((c) => c.sessionId === card.parentSessionId && !c.subagent);
+        let parentFile: { rootKey: string; rel: string } | null = parentCard ? { rootKey: parentCard.rootKey, rel: parentCard.rel } : null;
+        if (!parentFile) {
+          for (const r of await bridge.roots().catch(() => [])) {
+            const hit = pickSessionFile(await bridge.list(r.key).catch(() => []), card.parentSessionId);
+            if (hit) { parentFile = { rootKey: r.key, rel: hit.rel }; break; }
+          }
+        }
+        if (!parentFile) return true;
+        target = parentFile;
+        head = await bridge.head(target.rootKey, target.rel, 262144).catch(() => '');
+        if (!head) return true;
+        sid = identityFromHead(head) ?? card.parentSessionId;
+      }
 
       const subscribedHere = !!activeMeta && subscribedSessionIds(activeMeta).includes(sid);
       let anchorProject: string | null = null;
@@ -103,7 +125,7 @@ export function startLiveMirror(): void {
 
       const { streamRunnerConversation } = await import('../adapters');
       const { importOrAppendConversation, shellSessionReader } = await import('./canonical');
-      const conv = await withSubagents(await streamRunnerConversation(shellSessionReader(ev.rootKey, ev.rel)).catch(() => null), ev.rootKey, ev.rel);
+      const conv = await withSubagents(await streamRunnerConversation(shellSessionReader(target.rootKey, target.rel)).catch(() => null), target.rootKey, target.rel, cards);
       // a sweep refreshes quietly; only a genuinely new turn lands with focus
       const result = await importOrAppendConversation(conv, { focusOnRefresh: false });
       if (result?.kind === 'appended') {
@@ -186,7 +208,7 @@ export function startLiveMirror(): void {
     if (!target) { toast('error', t('handoff.deeplinkMiss')); return; }
     const { streamRunnerConversation } = await import('../adapters');
     const { importOrAppendConversation, shellSessionReader } = await import('./canonical');
-    const conv = await withSubagents(await streamRunnerConversation(shellSessionReader(target.rootKey, target.rel)).catch(() => null), target.rootKey, target.rel);
+    const conv = await withSubagents(await streamRunnerConversation(shellSessionReader(target.rootKey, target.rel)).catch(() => null), target.rootKey, target.rel, await scanSessions().catch(() => []));
     const result = await importOrAppendConversation(conv);
     if (!result) toast('error', t('handoff.notASession'));
     else if (result.kind === 'appended') toast('success', fmt(t('atlas.liveAppended'), { n: result.turns }), 8000);
@@ -215,28 +237,49 @@ export function startLiveMirror(): void {
   sweep = async () => {
     const { bootProjects } = await import('../../store/projects');
     await bootProjects();
-    const roots = await bridge.roots().catch(() => []);
-    const files: { rootKey: string; rel: string; mtime: number; size: number }[] = [];
-    for (const r of roots) {
-      const ls = await bridge.list(r.key).catch(() => []);
-      for (const f of ls) files.push({ rootKey: r.key, rel: f.rel, mtime: f.mtime, size: f.size });
+    // Offline catch-up for the ACTIVE canvas only: its subscribed sessions
+    // (and their subagent files), and only when the canvas actually holds
+    // nodes. Walking every root for the freshest 30 files on every startup
+    // was what kept the host answering per-file head requests for sessions
+    // no open canvas was watching.
+    const ROOT_OF: Record<string, string> = { codex: 'codex-sessions', 'claude-code': 'claude-projects', pi: 'pi-sessions', dsh: 'dsh-sessions' };
+    const { useProjects } = await import('../../store/projects');
+    const { projects, activeId } = useProjects.getState();
+    const meta = projects.find((p) => p.id === activeId);
+    const ss = meta?.sourceSession;
+    const { useStore } = await import('../../store');
+    if (!ss || useStore.getState().nodes.length === 0) return;
+    const entries = [ss, ...(ss.chapters ?? []), ...(ss.branches ?? [])]
+      .filter((e) => e.sessionId && ROOT_OF[e.runner]);
+    const subFiles: { rootKey: string; rel: string; sessionId: string }[] = [];
+    for (const n of useStore.getState().nodes) {
+      const sid = n.data.agentSession?.sessionId;
+      const runner = n.data.agentSession?.runtime;
+      if (!n.data.importSource?.subagent || !sid || !runner || !ROOT_OF[runner]) continue;
+      subFiles.push({ rootKey: ROOT_OF[runner], rel: '', sessionId: sid });
     }
     let mark: Record<string, string> = {};
     try { mark = JSON.parse(localStorage.getItem(MARK_KEY) ?? '{}') as Record<string, string>; } catch { /* fresh */ }
-    const firstRun = Object.keys(mark).length === 0;
-    files.sort((a, b) => b.mtime - a.mtime);
-    const todo = files.filter((f, i) => {
-      const stamp = `${f.mtime}|${f.size}`;
-      if (mark[`${f.rootKey}|${f.rel}`] === stamp) return false;
-      return firstRun ? i < 30 : true;
-    });
-    const todoKeys = new Set(todo.map((f) => `${f.rootKey}|${f.rel}`));
-    for (const f of todo) {
+    const check = async (rootKey: string, rel: string, stamp: string): Promise<void> => {
+      const key = `${rootKey}|${rel}`;
+      if (mark[key] === stamp) return;
       // Record a file as processed only after its run actually finished, so a
       // failed or skipped refresh is retried instead of being lost forever.
-      if (await handle({ rootKey: f.rootKey, rel: f.rel })) mark[`${f.rootKey}|${f.rel}`] = `${f.mtime}|${f.size}`;
+      if (await handle({ rootKey, rel })) mark[key] = stamp;
+    };
+    for (const entry of entries) {
+      const rootKey = ROOT_OF[entry.runner];
+      const files = await bridge.list(rootKey).catch(() => []);
+      const hit = pickSessionFile(files, entry.sessionId);
+      if (!hit) continue;
+      await check(rootKey, hit.rel, `${hit.mtime}|${hit.size}`);
     }
-    for (const f of files) if (!todoKeys.has(`${f.rootKey}|${f.rel}`)) mark[`${f.rootKey}|${f.rel}`] = `${f.mtime}|${f.size}`;
+    for (const sub of subFiles) {
+      const files = await bridge.list(sub.rootKey).catch(() => []);
+      const hit = pickSessionFile(files, sub.sessionId);
+      if (!hit) continue;
+      await check(sub.rootKey, hit.rel, `${hit.mtime}|${hit.size}`);
+    }
     localStorage.setItem(MARK_KEY, JSON.stringify(mark));
   };
   void sweep();
@@ -260,6 +303,10 @@ export function startLiveMirror(): void {
       const meta = projects.find((p) => p.id === activeId);
       const ss = meta?.sourceSession;
       if (!ss) return;
+      // Only a canvas that actually holds nodes follows its active sessions;
+      // an empty canvas does not keep asking the host about files.
+      const { useStore } = await import('../../store');
+      if (useStore.getState().nodes.length === 0) return;
       const entries = [ss, ...(ss.chapters ?? []), ...(ss.branches ?? [])]
         .filter((e) => e.sessionId && FOLLOW_ROOTS[e.runner]);
       for (const entry of entries) {
@@ -269,6 +316,31 @@ export function startLiveMirror(): void {
         if (!file) {
           const files = await bridge.list(rootKey).catch(() => []);
           const hit = pickSessionFile(files, entry.sessionId);
+          if (!hit) continue;
+          file = { rootKey, rel: hit.rel };
+          followedFiles.set(key, file);
+        }
+        const st = bridge.stat
+          ? await bridge.stat(file.rootKey, file.rel).catch(() => null)
+          : (await bridge.list(file.rootKey).catch(() => [])).find((f) => f.rel === file!.rel) ?? null;
+        if (!st) { followedFiles.delete(key); continue; }
+        const stamp = `${st.mtime}|${st.size}`;
+        if (processedStamps.get(key) === stamp) continue;
+        if (await handle({ rootKey: file.rootKey, rel: file.rel })) processedStamps.set(key, stamp);
+      }
+      // A subagent's own transcript grows while its parent turn sits still;
+      // follow the child file of each branch the canvas shows so its
+      // narration and tools refresh without a click.
+      for (const n of useStore.getState().nodes) {
+        const sid = n.data.agentSession?.sessionId;
+        const runner = n.data.agentSession?.runtime;
+        if (!n.data.importSource?.subagent || !sid || !runner || !FOLLOW_ROOTS[runner]) continue;
+        const rootKey = FOLLOW_ROOTS[runner];
+        const key = `sub|${runner}|${sid}`;
+        let file = followedFiles.get(key);
+        if (!file) {
+          const files = await bridge.list(rootKey).catch(() => []);
+          const hit = pickSessionFile(files, sid);
           if (!hit) continue;
           file = { rootKey, rel: hit.rel };
           followedFiles.set(key, file);

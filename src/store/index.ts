@@ -5,7 +5,7 @@ import { isViewerMode } from '../lib/viewer';
 import type { ThoughtNode } from '../types';
 import type { StoreState, PersistedState } from './types';
 import { buildContext } from './context-builder';
-import { autoLayout, cleanupImportAnnotations } from '../lib/layout';
+import { autoLayout, cleanupImportAnnotations, normalizeSubagentPositions } from '../lib/layout';
 import { createHistorySlice } from './slices/history';
 import { createNodeSlice } from './slices/nodes';
 import { createLlmSlice } from './slices/llm';
@@ -14,26 +14,33 @@ import { createHighlightSlice } from './slices/highlights';
 import { createAttachmentSlice } from './slices/attachments';
 import { createEvaluatorSlice } from './slices/evaluator';
 import { createEventSlice } from './slices/events';
+import { migrateLegacyTools } from '../lib/legacy-tools';
 
 // Reset transient UI flags — applied both when persisting and when rehydrating,
 // so a refresh mid-stream/mid-edit never restores a node stuck in loading state.
 export function stripTransient(nodes: ThoughtNode[]): ThoughtNode[] {
-  return nodes.map((n) => ({
-    ...n,
-    selected: false,
-    data: {
-      ...n.data,
-      isLoading: false,
-      isEditing: false,
-      isEditingResponse: false,
-      restreaming: undefined,
-      pendingApprovals: undefined,
-      agentTrace: undefined,
-      attachments: (n.data.attachments || []).map((a) =>
-        a.isExtracting ? { ...a, isExtracting: false } : a
-      ),
-    },
-  }));
+  return nodes.map((n) => {
+    const migrated = migrateLegacyTools(n.data);
+    return {
+      ...n,
+      selected: false,
+      data: {
+        ...migrated,
+        isLoading: false,
+        isEditing: false,
+        isEditingResponse: false,
+        restreaming: undefined,
+        pendingApprovals: undefined,
+        agentTrace: undefined,
+        liveText: undefined,
+        toolDetails: undefined,
+        toolDetailsLoaded: undefined,
+        attachments: (migrated.attachments || []).map((a) =>
+          a.isExtracting ? { ...a, isExtracting: false } : a
+        ),
+      },
+    };
+  });
 }
 
 export const useStore = create<StoreState>()(persist((...a) => ({
@@ -78,6 +85,9 @@ export const useStore = create<StoreState>()(persist((...a) => ({
       nodes = cleaned.nodes;
       edges = cleaned.edges;
     }
+    // Old canvases may have subagent branches spread one per column; bring
+    // each turn's children back beside it (the user's other nodes stay put).
+    nodes = normalizeSubagentPositions(nodes, edges);
     return {
       ...current,
       nodes,

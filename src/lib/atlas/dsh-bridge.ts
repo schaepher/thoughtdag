@@ -20,6 +20,7 @@ import type { StoreApi } from 'zustand';
 import type { StoreState } from '../../store/types';
 import { liveTailPlan } from './live-log';
 import { useUiStore } from '../ui-store';
+import type { SessionCard } from './discover';
 
 type Bridge = NonNullable<Window['desktopSessions']>;
 type Root = Awaited<ReturnType<Bridge['roots']>>[number];
@@ -40,10 +41,10 @@ const HOT_WINDOW_MS = 10 * 60 * 1000;
 
 interface Entry { id: string; live: boolean; size: number; mtime: number; seq: number | null; cwd: string | null }
 
-interface DiskSession { id: string; title?: string | null; cwd?: string | null; size: number; mtime: number }
+interface DiskSession { id: string; title?: string | null; cwd?: string | null; size: number; mtime: number; origin?: string | null; parentSession?: string | null }
 interface FileRoot { key: string; path: string; builtin: boolean; exists: boolean }
 interface FileEntry { rel: string; size: number; mtime: number }
-interface LiveSession { id: string; seq?: number | null; createdAt?: number | null }
+interface LiveSession { id: string; seq?: number | null; createdAt?: number | null; title?: string | null; cwd?: string | null; parentSession?: string | null }
 
 /** The harness session the chat currently shows, as its client half tells us. */
 let currentSession: { id: string; title: string | null; cwd: string | null } | null = null;
@@ -65,6 +66,10 @@ export function installDshSessionsBridge(apiBase: string): void {
 
   // one row per session; live wins for reading (fresher), disk for size/mtime
   const index = new Map<string, Entry>();
+  // Last stamps the listeners were told about. Index refreshes triggered by
+  // list/head/read must not hide a change from the poller: this map advances
+  // only when a change is actually announced.
+  const notified = new Map<string, { mtime: number; seq: number | null }>();
   const relOf = (id: string): string => `${id}${REL_SUFFIX}`;
   // give the first line (the session header event) a cwd when it lacks one
   const withHeaderCwd = (t: string, cwd: string): string => {
@@ -107,8 +112,22 @@ export function installDshSessionsBridge(apiBase: string): void {
   /** The live sessions only — the small list a tick can afford; disk
    *  entries stay as the last full pass left them. */
   const refreshLive = async (): Promise<Entry[]> => {
-    const live = await json<{ sessions: LiveSession[] }>('/sessions').then((d) => d.sessions).catch(() => [] as LiveSession[]);
-    for (const s of live) mergeLive(s);
+    // DSH durable sessions land on disk while the harness chat runs; a new
+    // child session (a subagent) must show up without waiting for the slow
+    // full listing pass, so the small disk list is refreshed on every tick
+    // too. Its heads are cached by size+mtime on the host.
+    const [live, disk] = await Promise.all([
+      json<{ sessions: LiveSession[] }>('/sessions').then((d) => d.sessions).catch(() => null),
+      json<{ sessions: DiskSession[] }>('/disksessions').then((d) => d.sessions).catch(() => null),
+    ]);
+    for (const s of live ?? []) mergeLive(s);
+    for (const s of disk ?? []) {
+      const prev = index.get(s.id);
+      index.set(s.id, {
+        id: s.id, live: prev?.live ?? false, size: s.size, mtime: s.mtime, seq: prev?.seq ?? null,
+        cwd: s.cwd ?? prev?.cwd ?? null,
+      });
+    }
     return [...index.values()];
   };
 
@@ -180,16 +199,16 @@ export function installDshSessionsBridge(apiBase: string): void {
   };
   const poll = async (): Promise<void> => {
     const full = Date.now() - lastFullListing >= LIST_EVERY_MS;
-    const before = new Map([...index].map(([id, e]) => [id, e.seq]));
-    // the live sessions every tick (a small list); the disk sessions with the full pass
+    // the live AND durable lists every tick (both are small); the other
+    // agents' file roots keep their slower hot-window pass below
     const now = await (full ? refreshIndex() : refreshLive()).catch(() => [] as Entry[]);
     for (const e of now) {
-      if (!e.live) continue;
-      const prev = before.get(e.id);
-      // new live session, or one whose log moved on
-      if (prev === undefined || (e.seq !== null && prev !== null && e.seq > prev)) {
-        for (const cb of listeners) cb({ rootKey: ROOT_KEY, rel: relOf(e.id) });
-      }
+      const prev = notified.get(e.id);
+      const moved = prev === undefined
+        || e.mtime > prev.mtime
+        || (e.seq !== null && prev.seq !== null && e.seq > prev.seq);
+      notified.set(e.id, { mtime: e.mtime, seq: e.seq });
+      if (moved) for (const cb of listeners) cb({ rootKey: ROOT_KEY, rel: relOf(e.id) });
     }
     if (full) {
       lastFullListing = Date.now();
@@ -220,8 +239,54 @@ export function installDshSessionsBridge(apiBase: string): void {
     window.parent.postMessage({ source: 'dsh-thoughtdag', type: 'td:select-session', session: id }, window.location.origin);
   };
 
-  const bridge: Bridge = {
+  const bridge: Bridge & { snapshot?: () => Promise<{ snapshotId: string; cards: SessionCard[] }> } = {
     roots: async (): Promise<Root[]> => [{ key: ROOT_KEY, path: '~/.dsh/sessions', builtin: true, exists: true }, ...(await fileRootsOf())],
+    // One request for every file-root card (the host walks, reads and
+    // caches), plus the harness's own sessions merged in. The caller falls
+    // back to the per-file scan when this fails.
+    snapshot: async () => {
+      const fileSnap = await json<{ snapshotId: string; cards: SessionCard[] }>('/sessions/atlas');
+      const [disk, live] = await Promise.all([
+        json<{ sessions: DiskSession[] }>('/disksessions').then((d) => d.sessions).catch(() => [] as DiskSession[]),
+        json<{ sessions: LiveSession[] }>('/sessions').then((d) => d.sessions).catch(() => [] as LiveSession[]),
+      ]);
+      const cards: SessionCard[] = [...(fileSnap.cards ?? [])];
+      const seen = new Set<string>();
+      for (const c of cards) if (c.rootKey === ROOT_KEY) seen.add(c.sessionId);
+      const liveById = new Map(live.map((s) => [s.id, s]));
+      const addDsh = (id: string, input: { title?: string | null; cwd?: string | null; size: number; mtime: number; origin?: string | null; parentSession?: string | null }) => {
+        if (seen.has(id)) return;
+        seen.add(id);
+        const child = input.origin === 'subagent';
+        cards.push({
+          runner: 'dsh', rootKey: ROOT_KEY, rel: relOf(id), sessionId: id,
+          cwd: input.cwd ?? null,
+          title: input.title || `session ${id.replace(/^session-/, '').slice(0, 8)}`,
+          mtime: input.mtime, size: input.size,
+          ...(child ? { subagent: true } : {}),
+          ...(child && input.parentSession ? { parentSessionId: input.parentSession } : {}),
+        });
+      };
+      for (const s of disk) {
+        const l = liveById.get(s.id);
+        addDsh(s.id, {
+          title: l?.title ?? s.title, cwd: l?.cwd ?? s.cwd,
+          size: s.size, mtime: l ? Date.now() : s.mtime,
+          origin: s.origin, parentSession: l?.parentSession ?? s.parentSession,
+        });
+      }
+      for (const s of live) {
+        if (seen.has(s.id)) continue;
+        addDsh(s.id, { title: s.title, cwd: s.cwd, size: 0, mtime: Date.now(), origin: null, parentSession: s.parentSession ?? null });
+      }
+      cards.sort((a, b) => b.mtime - a.mtime);
+      let h = 5381;
+      for (const c of cards) {
+        const p = `${c.rootKey}|${c.rel}|${c.size}|${c.mtime}|${c.sessionId}`;
+        for (let i = 0; i < p.length; i++) h = ((h << 5) + h + p.charCodeAt(i)) | 0;
+      }
+      return { snapshotId: `${fileSnap.snapshotId}-${(h >>> 0).toString(36)}`, cards };
+    },
     addRoot: async () => null,
     removeRoot: async () => {},
     list: async (rootKey: string): Promise<Listed[]> => {
@@ -328,7 +393,8 @@ export function installDshSessionsBridge(apiBase: string): void {
     watchStart: async () => {
       if (!polling) {
         polling = true;
-        await refreshIndex().catch(() => {});
+        const initial = await refreshIndex().catch(() => [] as Entry[]);
+        for (const e of initial) notified.set(e.id, { mtime: e.mtime, seq: e.seq });
         lastFullListing = Date.now();
         for (const r of await fileRootsOf()) for (const f of await listFiles(r.key)) noteFile(r.key, f);
         schedule();

@@ -264,7 +264,19 @@ export async function runNodeGeneration(
         const reasoningTokens = kept.some(({ rt }) => rt) ? [...kept.map(({ rt }) => rt), undefined] : undefined;
         const generatedAts = [...kept.map(({ at }) => at), now];
         const editedAts = [...kept.map(({ ed }) => ed), undefined];
-        return { ...n, data: { ...n.data, response, responses, questions, generatedBy, gatewaySearches, generatedEfforts, reasonings, reasoningTokens, generatedAts, editedAts, reasoning: undefined, restreaming: undefined, pendingApprovals: undefined, processText: n.data.processText, liveText: undefined, processTraces: n.data.processTraces ?? (n.data.agentTrace?.length ? n.data.agentTrace : undefined), agentTrace: undefined, responseIndex: responses.length - 1, isLoading: false, tokenCount, generationFailed: failed || undefined, generationError: failed ? (errorDetail || undefined) : undefined, references, highlights: pruneHighlights(n.data.highlights, response), lastContextHash: contextHash, lastContextParts: contextParts, lastGeneratedAt: now } };
+        // Keep the live run's tool FINGERPRINT even before the session file
+        // adoption lands: the full calls/results are dropped, the names,
+        // counts and token weight stay so the Process card has its summary.
+        const liveTraces = n.data.agentTrace ?? [];
+        const liveSummary = liveTraces.length
+          ? Object.values(liveTraces.reduce<Record<string, { name: string; count: number }>>((acc, t) => {
+            acc[t.name] = acc[t.name] ?? { name: t.name, count: 0 };
+            acc[t.name].count += 1;
+            return acc;
+          }, {}))
+          : undefined;
+        const liveToolTokens = liveTraces.reduce((sum, t) => sum + countTokens(`${t.fullQuery ?? t.query ?? ''}${t.fullResult ?? ''}`), 0);
+        return { ...n, data: { ...n.data, response, responses, questions, generatedBy, gatewaySearches, generatedEfforts, reasonings, reasoningTokens, generatedAts, editedAts, reasoning: undefined, restreaming: undefined, pendingApprovals: undefined, processText: n.data.processText, liveText: undefined, processTraces: n.data.processTraces ?? (liveTraces.length ? liveTraces.filter((t) => t.status === 'error') : undefined), ...(liveSummary ? { toolSummary: liveSummary, toolTokenCount: liveToolTokens, toolDetailsDeferred: !!n.data.agentSession, ...(n.data.toolForwarded === undefined ? { toolForwarded: false } : {}) } : {}), agentTrace: undefined, responseIndex: responses.length - 1, isLoading: false, tokenCount, generationFailed: failed || undefined, generationError: failed ? (errorDetail || undefined) : undefined, references, highlights: pruneHighlights(n.data.highlights, response), lastContextHash: contextHash, lastContextParts: contextParts, lastGeneratedAt: now } };
       }),
     }));
   };

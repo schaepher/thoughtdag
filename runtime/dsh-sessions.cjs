@@ -97,18 +97,33 @@ async function sessionTitleFromHead(logPath) {
     let title = null;
     let id = null;
     let cwd = null;
+    let origin = null;
+    let parentSession = null;
+    let firstUser = null;
     for (const raw of text.split('\n')) {
       try {
         const o = JSON.parse(raw);
         if (o.type === 'session') {
           if (typeof o.id === 'string') id = o.id;
           if (typeof o.cwd === 'string') cwd = o.cwd;
+          if (typeof o.origin === 'string') origin = o.origin;
+          if (typeof o.parentSession === 'string') parentSession = o.parentSession;
+        }
+        if (!firstUser && o.type === 'user/message') {
+          const d = o.data;
+          const kind = d?.source?.kind;
+          if (!kind || kind === 'user') {
+            const body = (Array.isArray(d?.content) ? d.content : [])
+              .filter((p) => p && p.type === 'text' && typeof p.text === 'string')
+              .map((p) => p.text).join('\n').trim();
+            if (body && !body.startsWith('<')) firstUser = body.split('\n')[0].slice(0, 80);
+          }
         }
         if (o.type === 'session/title' && typeof o.data?.title === 'string') { title = o.data.title; break; }
       } catch { /* partial tail */ }
     }
-    return { title, id, cwd };
-  } catch { return { title: null, id: null }; }
+    return { title, id, cwd, origin, parentSession, firstUser };
+  } catch { return { title: null, id: null, cwd: null, origin: null, parentSession: null, firstUser: null }; }
 }
 
 const dshHome = () => process.env.DSH_HOME || join(os.homedir(), '.dsh');
@@ -121,11 +136,14 @@ async function listDiskSessions(home = dshHome()) {
     const head = await cachedHead(f);
     sessions.push({
       id: head.id ?? f.sessionDir,
-      title: head.title,
+      title: head.title ?? head.firstUser ?? null,
       cwd: head.cwd,
       workspaceDir: f.dir,
       size: f.size,
       mtime: f.mtime,
+      ...(head.origin ? { origin: head.origin } : {}),
+      ...(head.parentSession ? { parentSession: head.parentSession } : {}),
+      ...(head.firstUser ? { firstUser: head.firstUser } : {}),
     });
   }
   sessions.sort((a, b) => b.mtime - a.mtime);

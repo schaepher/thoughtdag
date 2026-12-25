@@ -67,14 +67,22 @@ export const createAttachmentSlice: StateCreator<StoreState, [], [], AttachmentS
 
   setToolRecordForwarded: (nodeId: string, forward: boolean) => {
     const node = get().nodes.find((n) => n.id === nodeId);
-    const ids = node ? toolStepIds(node.data) : [];
-    if (ids.length === 0) return;
+    if (!node) return;
+    const ids = toolStepIds(node.data);
+    if (ids.length === 0 && !node.data.toolSummary?.length) return;
     get().pushHistory();
     set((state) => ({
       nodes: state.nodes.map((n) => {
         if (n.id !== nodeId) return n;
         const rest = (n.data.excludedAttachmentIds || []).filter((id) => !ids.includes(id));
-        return { ...n, data: { ...n.data, excludedAttachmentIds: forward ? rest : [...rest, ...ids] } };
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            toolForwarded: forward,
+            ...(ids.length ? { excludedAttachmentIds: forward ? rest : [...rest, ...ids] } : {}),
+          },
+        };
       }),
     }));
     get().pushHistory();

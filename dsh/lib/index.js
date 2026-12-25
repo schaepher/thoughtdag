@@ -86,6 +86,17 @@ const APP_DIR = resolve(__dirname, '../dist-app')
 const { writeBackup, BackupRequestError } = require(resolve(__dirname, 'runtime', 'backup-write.cjs'))
 // DSH's durable session walker and zstd decoding, shared with the local server
 const dshSessions = require(resolve(__dirname, 'runtime', 'dsh-sessions.cjs'))
+// One-shot atlas snapshot for the other agents' file roots, shared with the
+// local server: one walk, cached heads, a change feed. Loaded lazily so an
+// older runtime copy never blocks the plugin from booting.
+let sessionsAtlas = null
+function atlas() {
+  if (!sessionsAtlas) {
+    const { createSessionsAtlas } = require(resolve(__dirname, 'runtime', 'sessions-atlas.cjs'))
+    sessionsAtlas = createSessionsAtlas()
+  }
+  return sessionsAtlas
+}
 
 // The plugin's own version travels into the canvas's URL (?dv=), so the
 // update dialog and the release history know which release runs here, as
@@ -1275,6 +1286,12 @@ export async function apply(ctx, config) {
       if (path === '/disksessions' && req.method === 'GET') {
         const dshHome = process.env.DSH_HOME || join(os.homedir(), '.dsh')
         return sendJson(res, 200, { sessions: await listDiskSessions(dshHome) })
+      }
+      // One request, every file-root session card (same road as the local
+      // server): the walk and the head cache stay on the host.
+      if ((path === '/sessions/atlas' || path === '/sessions/atlas/events') && req.method === 'GET') {
+        if (!atlas().handle) return sendJson(res, 503, { error: 'atlas unavailable' })
+        return atlas().handle(req, res, path, url)
       }
       // The first `bytes` of a log's TEXT, without decoding the whole log (#80).
       // The atlas reads a 16-256 KB head per session to name it; this used to go

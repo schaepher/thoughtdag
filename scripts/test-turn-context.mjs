@@ -30,7 +30,8 @@ await build({
       export { CodexSessionCollector } from './lib/adapters/codex-session';
       export { turnComposition, thinkingTokens, toolStepIds } from './lib/turn-insight';
       export { buildContext } from './store/context-builder';
-      export { countTokens } from './utils';`,
+      export { countTokens } from './utils';
+      export { migrateLegacyTools } from './lib/legacy-tools';`,
     resolveDir: join(ROOT, 'src'),
     loader: 'ts',
   },
@@ -46,7 +47,7 @@ await build({
 });
 const m = await import(pathToFileURL(bundle).href);
 rmSync(tmp, { recursive: true, force: true });
-const { ClaudeSessionCollector, PiSessionCollector, DshSessionCollector, CodexSessionCollector, turnComposition, thinkingTokens, toolStepIds, buildContext, countTokens } = m;
+const { ClaudeSessionCollector, PiSessionCollector, DshSessionCollector, CodexSessionCollector, turnComposition, thinkingTokens, toolStepIds, buildContext, countTokens, migrateLegacyTools } = m;
 
 let pass = 0, fail = 0;
 const check = (name, ok, detail = '') => {
@@ -74,7 +75,8 @@ const toolCallVisible = countTokens(JSON.stringify({ file_path: '/w/src/utils.ts
 check('Claude Code: a message\'s thinking is its billed output beyond what it wrote, counted once over its lines; a line without usage falls back to the summary', ccTurn.data.reasoningTokens?.[0] === (900 - toolCallVisible) + countTokens(THINK_B), JSON.stringify(ccTurn.data.reasoningTokens));
 check('Claude Code: the thinking text itself is not kept', !JSON.stringify(ccTurn.data).includes('First I should look at the parser'));
 const ids = toolStepIds(ccTurn.data);
-check('Claude Code: the tool step arrives switched off', ids.length === 1 && ids.every((id) => ccTurn.data.excludedAttachmentIds.includes(id)), JSON.stringify(ccTurn.data.excludedAttachmentIds));
+check('Claude Code: the tool step is summarized, not kept as an attachment', !ids.length && (ccTurn.data.toolSummary ?? []).reduce((n, x) => n + x.count, 0) === 1 && ccTurn.data.toolDetailsDeferred === true, JSON.stringify(ccTurn.data.toolSummary));
+check('Claude Code: the tool record arrives switched off', ccTurn.data.toolForwarded === false, JSON.stringify(ccTurn.data.toolForwarded));
 
 // a question asked below the turn
 const child = {
@@ -88,9 +90,10 @@ check('switched off: the question below reads the answer', off.includes('CJK one
 check('switched off: it reads which files the turn touched', off.includes('[Files this turn touched in /w') && off.includes('utils.ts'), off.slice(0, 400));
 check('switched off: no call or result reaches it', !off.includes('[Execution record') && !off.includes('cjk + latin/4'));
 check('thinking never reaches it', !off.includes('look at the parser'));
-const onTurn = { ...ccTurn, data: { ...ccTurn.data, excludedAttachmentIds: [] } };
+const onTurn = { ...ccTurn, data: { ...ccTurn.data, toolForwarded: true } };
 const on = textOf(buildContext('child', graph(onTurn).nodes, graph(onTurn).edges));
-check('switched on: the execution record with every result reaches it', on.includes('[Execution record') && on.includes('cjk + latin/4'));
+check('switched on: the turn\'s tool summary reaches it', on.includes('[Execution record') && on.includes('Read') && on.includes('utils.ts'));
+check('switched on: the full result stays in the session file, not the prompt', !on.includes('cjk + latin/4'));
 check('switched on: thinking still never reaches it', !on.includes('look at the parser'));
 
 // ── the turn bar reads the same state ──
@@ -99,12 +102,12 @@ check('bar: a switched-off record is held, none of it forwarded', cOff.toolForwa
 check('bar: the thinking count shows', cOff.think === ccTurn.data.reasoningTokens[0]);
 const cOn = turnComposition(onTurn.data);
 check('bar: a switched-on record is all forwarded', cOn.toolForwarded === 'all' && cOn.toolForwardedTokens === cOn.tool);
-const twoSteps = { ...ccTurn.data, attachments: [...ccTurn.data.attachments, { ...ccTurn.data.attachments[0], id: 'second' }], excludedAttachmentIds: ['second'] };
-const cSome = turnComposition(twoSteps);
-check('bar: one step of two forwarded is "some"', cSome.toolForwarded === 'some' && cSome.toolStepsForwarded === 1 && cSome.toolSteps === 2);
+const twoNames = { ...ccTurn.data, toolSummary: [{ name: 'Read', count: 1, op: 'read', paths: ['/w/a.ts'] }, { name: 'Bash', count: 1, op: 'run' }], toolTokenCount: 20, toolForwarded: false };
+const cSome = turnComposition(twoNames);
+check('bar: two summarized tools are counted and held when not forwarded', cSome.toolForwarded === 'none' && cSome.toolSteps === 2 && cSome.toolStepsForwarded === 0 && cSome.tool === 20);
 check('thinking of a live answer counts from its text, ahead of any stored count', thinkingTokens({ reasonings: [undefined, 'abcdefgh'], reasoningTokens: [500, 999], responseIndex: 1 }) === 2);
 check('thinking of an imported version reads the stored count', thinkingTokens({ reasonings: undefined, reasoningTokens: [500], responseIndex: 0 }) === 500);
-check('a turn with no tool steps has no bar', turnComposition({ ...ccTurn.data, attachments: [] }) === null);
+check('a turn with no tool steps has no bar', turnComposition({ ...ccTurn.data, attachments: [], toolSummary: undefined, toolTokenCount: undefined }) === null);
 
 // ── Pi: thinking blocks ──
 const pi = feed(new PiSessionCollector(), [
@@ -116,7 +119,7 @@ const pi = feed(new PiSessionCollector(), [
 ]);
 const [piTurn] = qaNodes(pi.toConversation().build());
 check('Pi: the provider\'s reasoning count where recorded, the thinking text elsewhere', piTurn.data.reasoningTokens?.[0] === countTokens(THINK_A) + 777, JSON.stringify(piTurn.data.reasoningTokens));
-check('Pi: tool steps arrive switched off', toolStepIds(piTurn.data).every((id) => piTurn.data.excludedAttachmentIds.includes(id)) && toolStepIds(piTurn.data).length === 1);
+check('Pi: tool steps are summarized and switched off', !toolStepIds(piTurn.data).length && (piTurn.data.toolSummary ?? []).length === 1 && piTurn.data.toolForwarded === false);
 
 // ── DSH: reasoning parts ──
 const dsh = feed(new DshSessionCollector(), [
@@ -144,6 +147,47 @@ const dshOpen = feed(new DshSessionCollector(), [
 ]);
 const [dshOpenTurn] = qaNodes(dshOpen.toConversation().build());
 check('DSH: a turn ending on a tool step has no final answer', dshOpenTurn.data.response === '' && dshOpenTurn.data.processText === 'Running it now.', JSON.stringify({ response: dshOpenTurn.data.response, process: dshOpenTurn.data.processText }));
+const dshRead = feed(new DshSessionCollector(), [
+  { type: 'session', id: 'session-d4', createdAt: 1, cwd: '/w' },
+  { type: 'user/message', seq: 1, time: 1, data: { id: 'm1', source: { kind: 'user' }, content: [{ type: 'text', text: 'Read the entry file.' }] } },
+  { type: 'assistant/message', seq: 2, data: { turn: 1, step: 1, message: { id: 'am1', content: [{ type: 'text', text: 'Let me read it.' }, { type: 'tool-call', id: 'c1', name: 'read', arguments: '{"file_path":"/w/frontend/net.js"}' }] } } },
+  { type: 'tool/call', seq: 3, time: 3, data: { turn: 1, step: 1, callId: 'c1', name: 'read', arguments: '{"file_path":"/w/frontend/net.js"}' } },
+  { type: 'tool/result', seq: 4, time: 4, data: { turn: 1, step: 1, message: { role: 'tool', source: { kind: 'tool', callId: 'c1' }, content: [{ type: 'text', text: 'fetch(url)' }] } } },
+  { type: 'assistant/message', seq: 5, data: { turn: 1, step: 2, message: { id: 'am2', content: [{ type: 'text', text: 'It reads the configured URL.' }] } } },
+]);
+const [dshReadTurn] = qaNodes(dshRead.toConversation().build());
+check('DSH: a tool step is summarized with its file footprint, not kept as an attachment',
+  (dshReadTurn.data.toolSummary ?? [])[0]?.name === 'read'
+  && (dshReadTurn.data.toolSummary ?? [])[0]?.paths?.includes('/w/frontend/net.js')
+  && dshReadTurn.data.toolDetailsDeferred === true
+  && !(dshReadTurn.data.attachments ?? []).some((a) => a.name.startsWith('tool: '))
+  && (dshReadTurn.data.processTraces ?? []).length === 0,
+  JSON.stringify(dshReadTurn.data.toolSummary));
+const dshChild = {
+  id: 'dsh-child', type: 'thought', position: { x: 0, y: 400 },
+  data: { ...dshReadTurn.data, question: 'What does it read?', response: '', responses: [], responseIndex: -1, attachments: [], excludedAttachmentIds: [], includedAttachmentIds: [], importSource: undefined, reasoningTokens: undefined },
+};
+const dshCtx = buildContext('dsh-child', [dshReadTurn, dshChild], [{ id: 'e1', source: dshReadTurn.id, target: 'dsh-child', type: 'smoothstep' }]);
+check('DSH: the next question still reads the files the turn touched', dshCtx.messages.some((x) => x.content.includes('[Files this turn touched in /w') && x.content.includes('net.js')) && dshCtx.messages.every((x) => !x.content.includes('fetch(url)')), JSON.stringify(dshCtx.messages.map((x) => x.content.slice(0, 120))));
+check('DSH: its process narration is not in the answer context', dshCtx.messages.every((x) => !x.content.includes('Let me read it.')));
+
+
+// ── old canvases: tool attachments become a fingerprint, success bodies drop ──
+const legacy = {
+  attachments: [{ id: 't1', name: 'tool: Read', type: 'text/plain', size: 20, content: '[call] {"file_path":"/w/a.ts"}\n[result]\nconst a = 1', paths: ['/w/a.ts'], op: 'read' }],
+  excludedAttachmentIds: ['t1'],
+  includedAttachmentIds: [],
+  processTraces: [
+    { id: 'e1', name: 'Read', query: 'a.ts', fullQuery: '{"file_path":"/w/a.ts"}', fullResult: 'const a = 1', status: 'ok', startedAt: 't' },
+    { id: 'e2', name: 'Bash', query: 'false', fullQuery: 'false', fullResult: 'boom', status: 'error', error: 'boom', startedAt: 't' },
+  ],
+};
+const migrated = migrateLegacyTools(legacy);
+check('legacy canvas: tool attachments become a tool summary', (migrated.attachments ?? []).length === 0 && migrated.toolSummary?.[0]?.name === 'Read' && migrated.toolSummary?.[0]?.count === 1 && migrated.toolSummary?.[0]?.paths?.includes('/w/a.ts') && migrated.toolDetailsDeferred === true && migrated.toolTokenCount > 0);
+check('legacy canvas: excluded/included ids are cleaned with the removed attachments', migrated.excludedAttachmentIds.length === 0 && migrated.includedAttachmentIds.length === 0);
+check('legacy canvas: a successful trace body is cleared, an error body stays', migrated.processTraces[0].fullResult === undefined && migrated.processTraces[1].fullResult === 'boom');
+const untouched = { attachments: [], excludedAttachmentIds: [], includedAttachmentIds: [], processTraces: [] };
+check('legacy canvas: a clean node is returned untouched', migrateLegacyTools(untouched) === untouched);
 
 // ── Codex: the running total in token_count events ──
 const tc = (total, last) => ({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { reasoning_output_tokens: total }, last_token_usage: { reasoning_output_tokens: last } } } });
@@ -167,7 +211,7 @@ const codex = feed(new CodexSessionCollector(), [
 const cx = qaNodes(codex.toConversation().build());
 check('Codex: a turn keeps the reasoning it spent, a split folded back in, a repeated event once', cx[0].data.reasoningTokens?.[0] === 450, JSON.stringify(cx.map((n) => n.data.reasoningTokens)));
 check('Codex: the next turn keeps its own', cx[1].data.reasoningTokens?.[0] === 10);
-check('Codex: tool steps arrive switched off', toolStepIds(cx[0].data).every((id) => cx[0].data.excludedAttachmentIds.includes(id)) && toolStepIds(cx[0].data).length === 1);
+check('Codex: tool steps are summarized and switched off', !toolStepIds(cx[0].data).length && (cx[0].data.toolSummary ?? []).length === 1 && cx[0].data.toolForwarded === false);
 const resumed = feed(new CodexSessionCollector(), [
   { type: 'session_meta', payload: { id: 'cx-2', cwd: '/w', timestamp: '2026-10-27T11:00:00Z' } },
   { type: 'turn_context', payload: { turn_id: 'r1' } },
@@ -196,8 +240,9 @@ const commentaryBuilt = qaNodes(commentary.toConversation().build());
 check('Codex: two user messages in one turn become two cards', commentaryBuilt.length === 2 && commentaryBuilt[0].data.question === 'First question' && commentaryBuilt[1].data.question === 'Second question', JSON.stringify(commentaryBuilt.map((n) => n.data.question)));
 check('Codex: commentary is process, not the answer', commentaryBuilt[0].data.processText === 'Working on it.' && commentaryBuilt[0].data.response === 'Final answer', JSON.stringify({ process: commentaryBuilt[0].data.processText, answer: commentaryBuilt[0].data.response }));
 const trace = commentaryBuilt[0].data.processTraces?.[0];
-check('Codex: the process trace keeps the complete call and the complete result', !!trace && trace.fullQuery === '{"cmd":"npm test"}' && trace.fullResult === longResult && trace.query === 'npm test', JSON.stringify({ fullQuery: trace?.fullQuery, query: trace?.query, resultLength: trace?.fullResult?.length }));
-check('Codex: the attachment still clips its copy', toolStepIds(commentaryBuilt[0].data).length === 1 && commentaryBuilt[0].data.attachments[0].content.length < longResult.length);
+check('Codex: a successful tool keeps no full trace on the canvas', trace === undefined, JSON.stringify(trace));
+check('Codex: the tool summary keeps the name, count and token weight', (commentaryBuilt[0].data.toolSummary ?? [])[0]?.name === 'exec_command' && (commentaryBuilt[0].data.toolSummary ?? [])[0]?.count === 1 && (commentaryBuilt[0].data.toolTokenCount ?? 0) > 0);
+check('Codex: no tool attachment is parked in canvas state', !(commentaryBuilt[0].data.attachments ?? []).some((a) => a.name.startsWith('tool: ')));
 check('Codex: process and answer stay separate in context', !textOf(buildContext(commentaryBuilt[0].id, commentaryBuilt, [])).includes('Working on it.') && textOf(buildContext(commentaryBuilt[0].id, commentaryBuilt, [])).includes('Final answer'));
 
 // ── Codex: a compaction window replays its surviving user history ──

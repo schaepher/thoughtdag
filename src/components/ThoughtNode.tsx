@@ -361,11 +361,11 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
   // The self-explaining chain (imported turns): action fingerprint + token
   // split, both computed from data the import already carries — free.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the exact fields read
-  const toolMarks = useMemo(() => toolFingerprint(data), [data.attachments]);
+  const toolMarks = useMemo(() => toolFingerprint(data), [data.attachments, data.toolSummary]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the exact fields read
-  const composition = useMemo(() => turnComposition(data), [data.question, data.response, data.attachments, data.excludedAttachmentIds, data.reasonings, data.reasoningTokens, data.responseIndex]);
+  const composition = useMemo(() => turnComposition(data), [data.question, data.response, data.attachments, data.toolSummary, data.toolTokenCount, data.toolForwarded, data.excludedAttachmentIds, data.reasonings, data.reasoningTokens, data.responseIndex]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the exact fields read
-  const prints = useMemo(() => footprint(data), [data.attachments]);
+  const prints = useMemo(() => footprint(data), [data.attachments, data.toolSummary]);
   const marksLine = toolMarks.map((m) => `${m.glyph}${m.count > 1 ? m.count : ''}`).join(' ');
   const marksTitle = toolMarks.map((m) => `${m.name}×${m.count}`).join(' · ');
   // solid segments are what this card hands downstream, hatched ones stay

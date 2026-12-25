@@ -157,6 +157,7 @@ export function autoLayout(allNodes: ThoughtNode[], allEdges: ThoughtEdge[]): Th
   // adopt it so the node still stacks below its arrow-parent instead of
   // being treated as a detached root. Watch edges are never adopted.
   const structuralEdges = edges.filter((e) => !e.data?.isCrossLink);
+  const subagentIds = new Set(nodes.filter((n) => !!n.data.importSource?.subagent).map((n) => n.id));
   const hasStructuralParent = new Set(structuralEdges.map((e) => e.target));
   for (const e of edges) {
     if (e.data?.isCrossLink && !e.data?.isWatch && !hasStructuralParent.has(e.target)) {
@@ -279,9 +280,13 @@ export function autoLayout(allNodes: ThoughtNode[], allEdges: ThoughtEdge[]): Th
       }
 
       // Explore branches: after all regenerate columns (anchored chains keep
-      // them beside the chain too, past the sibling columns)
+      // them beside the chain too, past the sibling columns). A turn's
+      // subagent children share ONE column beside it — five children must
+      // not push the fifth five columns away from its parent.
       let exploreOffset = 0;
-      for (const ec of explores) {
+      const subExplores = explores.filter((id) => subagentIds.has(id));
+      const normalExplores = explores.filter((id) => !subagentIds.has(id));
+      for (const ec of normalExplores) {
         let exploreCol: number;
         if (col >= VIRT_BASE) {
           exploreCol = nextVirt++;
@@ -292,6 +297,17 @@ export function autoLayout(allNodes: ThoughtNode[], allEdges: ThoughtEdge[]): Th
           nextColumn++;
         }
         assignColumns(ec, exploreCol);
+      }
+      if (subExplores.length > 0) {
+        let exploreCol: number;
+        if (col >= VIRT_BASE) {
+          exploreCol = nextVirt++;
+          colXOverride.set(exploreCol, colX(col) + (regenerates.length + 1 + exploreOffset) * (NODE_WIDTH + H_GAP));
+        } else {
+          exploreCol = nextColumn;
+          nextColumn++;
+        }
+        for (const ec of subExplores) assignColumns(ec, exploreCol);
       }
     }
 
@@ -399,14 +415,17 @@ export function autoLayout(allNodes: ThoughtNode[], allEdges: ThoughtEdge[]): Th
     }
 
     // Explore branches: start at parent's y (slight offset for visible edge)
+    let subagentY = parentPos.y + parentHeight * 0.25;
     for (const ec of explores) {
       if (visited.has(ec)) continue;
       visited.add(ec);
       const col = nodeColumn.get(ec) ?? 0;
+      const isSub = subagentIds.has(ec);
       positioned.set(ec, {
         x: colX(col),
-        y: parentPos.y + parentHeight * 0.25,
+        y: isSub ? subagentY : parentPos.y + parentHeight * 0.25,
       });
+      if (isSub) subagentY += (nodeHeightMap.get(ec) || 220) + V_GAP;
       queue.push(ec);
     }
   }
@@ -631,6 +650,68 @@ export function autoLayout(allNodes: ThoughtNode[], allEdges: ThoughtEdge[]): Th
   return allNodes.map((node) => {
     const pos = positioned.get(node.id);
     return pos ? { ...node, position: pos } : node;
+  });
+}
+
+/**
+ * Restore-time normalization for subagent branches: an old canvas may have
+ * its children spread across several columns (one per run), leaving a long
+ * line from the launching turn. Put every child of a turn in ONE column
+ * immediately beside it, stacked top to bottom. Only subagent nodes move;
+ * every other node keeps exactly where the user left it.
+ */
+export function normalizeSubagentPositions(nodes: ThoughtNode[], edges: ThoughtEdge[]): ThoughtNode[] {
+  const subIds = new Set(nodes.filter((n) => !!n.data.importSource?.subagent).map((n) => n.id));
+  if (subIds.size === 0) return nodes;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const parentOf = new Map<string, string>();
+  for (const e of edges) {
+    if (!subIds.has(e.target) || subIds.has(e.source)) continue;
+    if (byId.has(e.source) && !parentOf.has(e.target)) parentOf.set(e.target, e.source);
+  }
+  for (const id of subIds) {
+    if (parentOf.has(id)) continue;
+    const of = byId.get(id)?.data.importSource?.subagent?.of;
+    const parent = nodes.find((n) => n.data.importSource?.itemIds?.includes(of ?? ''));
+    if (parent) parentOf.set(id, parent.id);
+  }
+  const groups = new Map<string, ThoughtNode[]>();
+  for (const n of nodes) {
+    if (!subIds.has(n.id)) continue;
+    const p = parentOf.get(n.id);
+    if (!p || !byId.has(p)) continue;
+    const list = groups.get(p) ?? [];
+    list.push(n);
+    groups.set(p, list);
+  }
+  if (groups.size === 0) return nodes;
+  const positions = new Map(nodes.map((n) => [n.id, { ...n.position }]));
+  const STEP = LAYOUT_COL_WIDTH + LAYOUT_H_GAP;
+  for (const [parentId, kids] of groups) {
+    const pp = positions.get(parentId)!;
+    const x = pp.x + STEP;
+    let y = pp.y;
+    for (const kid of kids) {
+      const h = nodeHeight(kid);
+      // keep clear of unrelated nodes already sitting at this spot
+      const clash = (cy: number) => nodes.some((o) => {
+        if (o.id === kid.id || o.id === parentId || kids.includes(o)) return false;
+        if (o.data.stepKind === 'frame') return false;
+        const p = positions.get(o.id)!;
+        const w = o.width ?? o.measured?.width ?? LAYOUT_COL_WIDTH;
+        const oh = nodeHeight(o);
+        return x < p.x + w + 24 && x + LAYOUT_COL_WIDTH + 24 > p.x && cy < p.y + oh + 24 && cy + h + 24 > p.y;
+      });
+      let guard = 0;
+      while (clash(y) && guard++ < 200) y += h + LAYOUT_V_GAP;
+      positions.set(kid.id, { x, y });
+      y += h + LAYOUT_V_GAP;
+    }
+  }
+  return nodes.map((n) => {
+    const p = positions.get(n.id);
+    if (!p || (p.x === n.position.x && p.y === n.position.y)) return n;
+    return { ...n, position: p };
   });
 }
 

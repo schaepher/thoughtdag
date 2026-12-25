@@ -25,7 +25,7 @@ execFileSync(join(ROOT, 'node_modules/.bin/esbuild'), [
   `--outfile=${bundle}`, '--define:import.meta.env.VITE_API_BASE=""',
   '--define:import.meta.env.DEV=false',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
-const { autoLayout, placeNewNodes, nodeHeight, cleanupImportAnnotations } = await import(pathToFileURL(bundle).href);
+const { autoLayout, placeNewNodes, nodeHeight, cleanupImportAnnotations, normalizeSubagentPositions } = await import(pathToFileURL(bundle).href);
 const framesBundle = join(tmp, 'frames.mjs');
 execFileSync(join(ROOT, 'node_modules/.bin/esbuild'), [
   join(ROOT, 'src/lib/frames.ts'), '--bundle', '--format=esm', '--platform=node', `--outfile=${framesBundle}`,
@@ -388,6 +388,48 @@ test('legacy compaction notes are re-wired as cross-links, deduplicated and clea
   assert(!cleaned.edges.some((e) => e.target === note.id), 'an incoming structural edge still enters the note');
   const again = cleanupImportAnnotations(cleaned.nodes, cleaned.edges);
   assert(!again.changed, 'cleanup is not idempotent');
+});
+
+
+// ── subagent branches: five children of one turn stay beside it ──
+test('subagent branches of one turn share one column beside the parent', () => {
+  const parent = th('p', { question: 'parent' });
+  const main = th('m', { question: 'next' });
+  const kids = Array.from({ length: 5 }, (_, i) => {
+    const base = th(`k${i}`, { question: `[agent] task ${i}` });
+    return { ...base, data: { ...base.data, importSource: { runner: 'dsh', sessionId: 'S', itemIds: [`c${i}`], subagent: { agent: 'agent', of: 'u1' } } } };
+  });
+  const edges = [ed('p', 'm'), ...kids.map((k) => ed('p', k.id, { isBranchFromSelection: true }))];
+  const laid = autoLayout([parent, main, ...kids], edges);
+  const xs = new Set(kids.map((k) => xOf(laid, k.id)));
+  assert(xs.size === 1, `all subagent children share one column: ${[...xs]}`);
+  assert(xOf(laid, 'm') === xOf(laid, 'p'), 'the main chain keeps its column');
+  const ys = kids.map((k) => nodeOf(laid, k.id).position.y);
+  assert(new Set(ys).size === ys.length, 'stacked vertically, not on top of each other');
+});
+
+test('restoring a canvas brings a turn\'s subagent children back beside it', () => {
+  const parent = placed(th('p', { question: 'parent' }), 0, 0);
+  const main = placed(th('m', { question: 'next' }), 0, 400);
+  const unrelated = placed(th('o', { question: 'other' }), 604, 120);
+  const kids = Array.from({ length: 5 }, (_, i) => {
+    const base = th(`k${i}`, { question: `[agent] task ${i}` });
+    return placed({ ...base, data: { ...base.data, importSource: { runner: 'dsh', sessionId: 'S', itemIds: [`c${i}`], subagent: { agent: 'agent', of: 'u1' } } } }, 5000 + i * 604, i * 50);
+  });
+  const edges = [ed('p', 'm'), ...kids.map((k) => ed('p', k.id, { isBranchFromSelection: true }))];
+  const out = normalizeSubagentPositions([parent, main, unrelated, ...kids], edges);
+  const xs = new Set(kids.map((k) => xOf(out, k.id)));
+  assert(xs.size === 1 && xs.has(604), `every child is one column right of the parent: ${[...xs]}`);
+  assert(xOf(out, 'm') === 0 && xOf(out, 'o') === 604 && nodeOf(out, 'p').position.x === 0, 'other nodes stay where they were');
+  const by = new Map(out.map((n) => [n.id, n]));
+  for (let i = 0; i < kids.length; i++) {
+    for (let j = i + 1; j < kids.length; j++) {
+      const a = by.get(kids[i].id), b = by.get(kids[j].id);
+      assert(a.position.y + nodeHeight(a) <= b.position.y || b.position.y + nodeHeight(b) <= a.position.y, 'children do not overlap each other');
+    }
+    const k = by.get(kids[i].id), o = by.get('o');
+    assert(k.position.y + nodeHeight(k) <= o.position.y || o.position.y + nodeHeight(o) <= k.position.y, 'a child clears an unrelated card');
+  }
 });
 
 rmSync(tmp, { recursive: true, force: true });

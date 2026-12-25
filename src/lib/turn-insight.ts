@@ -22,7 +22,14 @@ export interface ToolMark { glyph: string; name: string; count: number }
 
 /** Action fingerprint of one imported turn: its tool calls grouped into
  *  glyph counts, in first-appearance order. Empty for ordinary nodes. */
-export function toolFingerprint(data: Pick<ThoughtData, 'attachments'>): ToolMark[] {
+export function toolFingerprint(data: Pick<ThoughtData, 'attachments' | 'toolSummary'>): ToolMark[] {
+  if (data.toolSummary?.length) {
+    return data.toolSummary.map((s) => ({
+      glyph: TOOL_GLYPHS.find(([re]) => re.test(s.name))?.[1] ?? '🔧',
+      name: s.name,
+      count: s.count,
+    }));
+  }
   const marks = new Map<string, ToolMark>();
   for (const att of data.attachments ?? []) {
     const m = att.name.match(TOOL_PREFIX);
@@ -65,9 +72,17 @@ export function thinkingTokens(data: Pick<ThoughtData, 'reasonings' | 'reasoning
 
 /** Token split of one turn — null when it carries no tool output (nothing
  *  to explain: the badge row and bar only appear on imported turns). */
-export function turnComposition(data: Pick<ThoughtData, 'question' | 'response' | 'attachments' | 'excludedAttachmentIds' | 'reasonings' | 'reasoningTokens' | 'responseIndex'>): TurnComposition | null {
+export function turnComposition(data: Pick<ThoughtData, 'question' | 'response' | 'attachments' | 'toolSummary' | 'toolTokenCount' | 'toolForwarded' | 'excludedAttachmentIds' | 'reasonings' | 'reasoningTokens' | 'responseIndex'>): TurnComposition | null {
   const excluded = new Set(data.excludedAttachmentIds ?? []);
   let tool = 0, toolForwardedTokens = 0, toolSteps = 0, toolStepsForwarded = 0;
+  let forwardAll = false;
+  if (data.toolSummary?.length) {
+    tool = data.toolTokenCount ?? 0;
+    toolSteps = data.toolSummary.reduce((n, s) => n + s.count, 0);
+    forwardAll = !!data.toolForwarded;
+    toolForwardedTokens = forwardAll ? tool : 0;
+    toolStepsForwarded = forwardAll ? toolSteps : 0;
+  }
   for (const att of data.attachments ?? []) {
     if (!isToolStep(att)) continue;
     const n = countTokens(att.content);
@@ -75,11 +90,12 @@ export function turnComposition(data: Pick<ThoughtData, 'question' | 'response' 
     toolSteps++;
     if (!excluded.has(att.id)) { toolForwardedTokens += n; toolStepsForwarded++; }
   }
-  if (tool === 0) return null;
+  if (toolSteps === 0) return null;
   const q = countTokens(data.question);
   const a = countTokens(data.response);
   const total = q + a + tool;
-  const toolForwarded = toolStepsForwarded === 0 ? 'none' : toolStepsForwarded === toolSteps ? 'all' : 'some';
+  const toolForwarded = forwardAll ? 'all'
+    : toolStepsForwarded === 0 ? 'none' : toolStepsForwarded === toolSteps ? 'all' : 'some';
   return { q, a, tool, think: thinkingTokens(data), total, toolShare: total > 0 ? tool / total : 0, toolForwarded, toolForwardedTokens, toolSteps, toolStepsForwarded };
 }
 
@@ -94,8 +110,19 @@ export interface FootprintEntry { path: string; name: string; op: 'read' | 'writ
  *  writes and edits first, then reads, each path once. This is what a
  *  reader looking back needs on the card's face; the calls themselves
  *  stay in the drawer. Empty for hand-made nodes. */
-export function footprint(data: Pick<ThoughtData, 'attachments'>): FootprintEntry[] {
+export function footprint(data: Pick<ThoughtData, 'attachments' | 'toolSummary'>): FootprintEntry[] {
   const seen = new Map<string, FootprintEntry>();
+  if (data.toolSummary?.length) {
+    for (const entry of data.toolSummary) {
+      const op = entry.op;
+      if (!entry.paths?.length || (op !== 'read' && op !== 'write' && op !== 'edit')) continue;
+      for (const path of entry.paths) {
+        const prev = seen.get(path);
+        if (!prev) seen.set(path, { path, name: path.split('/').filter(Boolean).pop() ?? path, op });
+        else if (prev.op === 'read' && op !== 'read') prev.op = op;
+      }
+    }
+  }
   for (const att of data.attachments ?? []) {
     if (!att.paths?.length || (att.op !== 'read' && att.op !== 'write' && att.op !== 'edit')) continue;
     for (const path of att.paths) {

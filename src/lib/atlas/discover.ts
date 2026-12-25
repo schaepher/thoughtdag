@@ -217,10 +217,46 @@ async function cardForFile(
   return card;
 }
 
-export async function scanSessions(): Promise<SessionCard[]> {
-  const bridge = window.desktopSessions;
-  if (!bridge) return [];
-  const off = disabledRoots();
+/** The batch road: one host request returns every enabled root's cards, the
+ *  host having walked the roots, read the bounded heads and cached them.
+ *  Returns null when the bridge has no batch endpoint (desktop shell) or the
+ *  request fails, so the caller can fall back to the per-file scan. */
+async function scanSnapshot(
+  bridge: NonNullable<Window['desktopSessions']>,
+  off: Set<string>,
+): Promise<SessionCard[] | null> {
+  const snap = (bridge as NonNullable<Window['desktopSessions']> & {
+    snapshot?: () => Promise<{ snapshotId: string; cards: SessionCard[] }>;
+  }).snapshot;
+  if (typeof snap !== 'function') return null;
+  try {
+    const r = await snap.call(bridge);
+    if (!r || !Array.isArray(r.cards)) return null;
+    lastSnapshotId = r.snapshotId ?? '';
+    return r.cards.filter((c) => !off.has(c.rootKey));
+  } catch {
+    return null;
+  }
+}
+
+/** The snapshot id the last successful batch scan carried. */
+export let lastSnapshotId = '';
+
+let cachedCards: SessionCard[] = [];
+let cachedCardsAt = 0;
+
+/** Cards for background consumers (the live mirror's subagent lookup).
+ *  Reuses the last scan for two seconds so a burst of file events does not
+ *  repeat the host request. */
+export async function atlasCards(): Promise<SessionCard[]> {
+  if (Date.now() - cachedCardsAt < 2000) return cachedCards;
+  const cards = await scanSessions();
+  cachedCards = cards;
+  cachedCardsAt = Date.now();
+  return cards;
+}
+
+async function scanFiles(bridge: NonNullable<Window['desktopSessions']>, off: Set<string>): Promise<SessionCard[]> {
   const roots = (await bridge.roots().catch(() => [])).filter((r) => r.exists && !off.has(r.key)).map((r) => r.key);
   const cards: SessionCard[] = [];
   const live = new Set<string>();
@@ -238,9 +274,20 @@ export async function scanSessions(): Promise<SessionCard[]> {
   }
   // forget rows whose file disappeared (deleted, disabled root, renamed log)
   for (const key of [...cardCache.keys()]) if (!live.has(key)) cardCache.delete(key);
+  return cards;
+}
+
+export async function scanSessions(): Promise<SessionCard[]> {
+  const bridge = window.desktopSessions;
+  if (!bridge) return [];
+  const off = disabledRoots();
+  const cards = (await scanSnapshot(bridge, off)) ?? await scanFiles(bridge, off);
   knownSessionIds.clear();
   for (const c of cards) knownSessionIds.add(c.sessionId);
-  return cards.sort((a, b) => b.mtime - a.mtime);
+  const sorted = cards.sort((a, b) => b.mtime - a.mtime);
+  cachedCards = sorted;
+  cachedCardsAt = Date.now();
+  return sorted;
 }
 
 export function groupByCwd(cards: SessionCard[]): AtlasGroup[] {

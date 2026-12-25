@@ -25,6 +25,32 @@ async function collect(c: LineCollector, next: () => Promise<string | null>): Pr
   return c.toSubagentSession();
 }
 
+// A child transcript is read again on every refresh of its parent (the
+// parent's file changes when the child's report lands). Keyed by file size
+// and mtime, an unchanged child costs nothing; a changed child re-reads.
+const subagentCache = new Map<string, SubagentSession | null>();
+const subKey = (rootKey: string, rel: string, size?: number, mtime?: number): string | null =>
+  typeof size === 'number' && typeof mtime === 'number'
+    ? `${rootKey}\u0000${rel}\u0000${size}\u0000${mtime}`
+    : null;
+
+async function cachedSubagent(
+  rootKey: string,
+  rel: string,
+  size: number | undefined,
+  mtime: number | undefined,
+  read: () => Promise<SubagentSession | null>,
+): Promise<SubagentSession | null> {
+  const key = subKey(rootKey, rel, size, mtime);
+  if (key && subagentCache.has(key)) return subagentCache.get(key) ?? null;
+  const result = await read().catch(() => null);
+  if (key) {
+    if (subagentCache.size > 2000) subagentCache.clear();
+    subagentCache.set(key, result);
+  }
+  return result;
+}
+
 /** Give `conv` the transcripts of the subagents it spawned. `cards` (the atlas's scan) is how
  *  Codex and DSH children are found; Claude Code children are found by path alone, so a live
  *  refresh without cards still adopts them. A child that cannot be read leaves the parent as it is. */
@@ -41,11 +67,15 @@ export async function withSubagents(
     if (conv.source === 'claude-code') {
       // <project>/<sessionId>.jsonl → <project>/<sessionId>/subagents/agent-*.jsonl
       const prefix = `${rel.replace(/\.jsonl$/, '')}/subagents/`;
-      const rels = (await window.desktopSessions.list(rootKey)).map((f) => f.rel).filter((r) => r.startsWith(prefix) && r.endsWith('.jsonl'));
+      const files = await window.desktopSessions.list(rootKey);
+      const rels = files.map((f) => f.rel).filter((r) => r.startsWith(prefix) && r.endsWith('.jsonl'));
+      const listed = new Map(files.map((f) => [f.rel, f]));
       if (rels.length) {
         const { ClaudeSessionCollector } = await import('../adapters/claude-code-session');
         for (const r of rels) {
-          const sub = await collect(new ClaudeSessionCollector(), shellSessionReader(rootKey, r)).catch(() => null);
+          const f = listed.get(r);
+          const sub = await cachedSubagent(rootKey, r, f?.size, f?.mtime, () =>
+            collect(new ClaudeSessionCollector(), shellSessionReader(rootKey, r)));
           if (sub) subs.push(sub);
         }
       }
@@ -54,7 +84,8 @@ export async function withSubagents(
       if (kids.length) {
         const { CodexSessionCollector } = await import('../adapters/codex-session');
         for (const k of kids) {
-          const sub = await collect(new CodexSessionCollector(), shellSessionReader(k.rootKey, k.rel)).catch(() => null);
+          const sub = await cachedSubagent(k.rootKey, k.rel, k.size, k.mtime, () =>
+            collect(new CodexSessionCollector(), shellSessionReader(k.rootKey, k.rel)));
           if (sub) subs.push(sub);
         }
       }
@@ -63,7 +94,8 @@ export async function withSubagents(
       if (kids.length) {
         const { DshSessionCollector } = await import('../adapters/dsh-session');
         for (const k of kids) {
-          const sub = await collect(new DshSessionCollector(), shellSessionReader(k.rootKey, k.rel)).catch(() => null);
+          const sub = await cachedSubagent(k.rootKey, k.rel, k.size, k.mtime, () =>
+            collect(new DshSessionCollector(), shellSessionReader(k.rootKey, k.rel)));
           if (sub) subs.push(sub);
         }
       }

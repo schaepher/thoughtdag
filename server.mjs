@@ -722,6 +722,15 @@ app.get(/^\/api\/disksessions(\/.*)?$/, async (req, res) => {
   const handled = await localRequire('./runtime/dsh-sessions.cjs').handleDshSessions(req, res, req.path.replace(/^\/api/, ''));
   if (!handled) res.status(404).json({ error: 'not found' });
 });
+// One request for every file-root session card. The walk, the head reads
+// (16 KB, then 256 KB when needed), the format detection and the cache all
+// live on the host; the browser only filters and groups what it receives.
+let sessionsAtlas = null;
+app.get(/^\/api\/sessions\/atlas(\/.*)?$/, async (req, res) => {
+  if (!sessionsAtlas) sessionsAtlas = localRequire('./runtime/sessions-atlas.cjs').createSessionsAtlas();
+  const handled = await sessionsAtlas.handle(req, res, req.path.replace(/^\/api/, ''));
+  if (!handled) res.status(404).json({ error: 'not found' });
+});
 app.get('/api/sessions', (_req, res) => { res.json({ sessions: [] }); });
 
 // PDF text extraction (pdfjs-dist) + page rendering (pdftoppm/poppler)

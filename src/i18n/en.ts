@@ -578,6 +578,8 @@ export const en = {
   'process.replies': 'Process replies',
   'process.noReplies': 'No process replies yet',
   'process.live': 'Streaming…',
+  'process.loading': 'Reading this turn’s tool calls…',
+  'process.loadFailed': 'Could not read the tool calls; reopen to retry',
   'panel.more': 'More actions',
   // Material reader (the reading overlay)
   'reader.open': 'Read & ask',

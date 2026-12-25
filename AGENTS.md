@@ -21,6 +21,8 @@ npm run lint
 - `src/store/` — zustand 全局状态；持久化用 idb-keyval（IndexedDB）。
 - `src/components/` — 画布基于 `@xyflow/react`（React Flow）：`ThoughtNode`、`ThoughtEdgeView`、`SelectionToolbar`（圈选对齐，对齐前有确认提示）、`focus-panel/`。
 - `src/lib/api.ts` — 前端到 server.mjs 的调用层。
+- `runtime/sessions-atlas.cjs` — Session Atlas 的一次性快照：遍历启用的文件根目录和 DSH 持久会话，按内容识别 runner，16 KB 首读（识别失败才 256 KB）、按 root+rel+size+mtime 缓存，并发受限；`/api/sessions/atlas` 返回 `{ snapshotId, cards }`，`/events` 推送单文件变化。`src/lib/atlas/discover.ts` 优先用它，失败才回退桌面桥接逐文件扫描。
+- 导入的节点只保存工具摘要 `toolSummary` / `toolTokenCount` / `toolDetailsDeferred`，不保存每次工具附件和成功轨迹全文；打开节点时由 `src/lib/atlas/tool-details.ts` 按 runner 单流读取原会话补齐。子代理分支用 `agentSession.sessionId` 指向子会话文件，过程旁白保存在 `processTexts`。
 - `src/i18n/` — 中英双语。
 - Markdown 渲染：react-markdown + KaTeX + highlight.js；PDF 附件用 pdfjs-dist。
 

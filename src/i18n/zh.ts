@@ -578,6 +578,8 @@ export const zh: Record<keyof typeof en, string> = {
   'process.replies': '过程回复',
   'process.noReplies': '还没有过程回复',
   'process.live': '正在生成…',
+  'process.loading': '正在读取这一轮的工具调用…',
+  'process.loadFailed': '读取工具调用失败，可展开重试',
   'panel.more': '更多操作',
   // Material reader (the reading overlay)
   'reader.open': '阅读并提问',

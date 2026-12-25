@@ -368,12 +368,16 @@ async function appendPastLedger(
     const attachmentsGrew = newAtts.length > oldAtts.length && oldAtts.every((a, i) => newAtts[i]?.name === a.name);
     const processChanged = (fd.processText ?? '') !== (match.data.processText ?? '');
     const tracesChanged = tracesSignature(fd.processTraces) !== tracesSignature(match.data.processTraces);
+    const processTextsChanged = JSON.stringify(fd.processTexts ?? null) !== JSON.stringify(match.data.processTexts ?? null);
+    const toolsChanged = JSON.stringify(fd.toolSummary ?? null) !== JSON.stringify(match.data.toolSummary ?? null)
+      || (fd.toolTokenCount ?? 0) !== (match.data.toolTokenCount ?? 0);
+    const agentChanged = JSON.stringify(fd.agentSession ?? null) !== JSON.stringify(match.data.agentSession ?? null);
     // The freshly built turn is the authority on its identity; keeping the
     // legacy order (turn id first) would hide the user-message id from the
     // next match and move a fork boundary off the turn id.
     const mergedSource = fd.importSource ? { ...fd.importSource } : match.data.importSource;
     const sourceChanged = JSON.stringify(mergedSource) !== JSON.stringify(match.data.importSource);
-    if (!textChanged && !attachmentsGrew && !processChanged && !tracesChanged && !sourceChanged) continue;
+    if (!textChanged && !attachmentsGrew && !processChanged && !tracesChanged && !sourceChanged && !processTextsChanged && !toolsChanged && !agentChanged) continue;
     const attachments = textChanged ? fd.attachments : (attachmentsGrew ? [...oldAtts, ...newAtts.slice(oldAtts.length)] : match.data.attachments);
     const next: ThoughtNode = {
       ...match,
@@ -385,7 +389,10 @@ async function appendPastLedger(
         } : {}),
         ...(textChanged || attachmentsGrew ? { attachments } : {}),
         ...(processChanged && fd.processText !== undefined ? { processText: fd.processText } : {}),
+        ...(processTextsChanged && fd.processTexts !== undefined ? { processTexts: fd.processTexts } : {}),
         ...(tracesChanged && fd.processTraces !== undefined ? { processTraces: fd.processTraces } : {}),
+        ...(toolsChanged && fd.toolSummary !== undefined ? { toolSummary: fd.toolSummary, toolTokenCount: fd.toolTokenCount, toolDetailsDeferred: fd.toolDetailsDeferred ?? match.data.toolDetailsDeferred } : {}),
+        ...(agentChanged && fd.agentSession !== undefined ? { agentSession: fd.agentSession } : {}),
         ...(sourceChanged ? { importSource: mergedSource } : {}),
       },
     };

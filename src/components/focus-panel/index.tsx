@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useStore } from '../../store';
 import { useUiStore } from '../../lib/ui-store';
@@ -26,6 +26,7 @@ import ContextChainSection from './ContextChainSection';
 import ContextOrderSection from './ContextOrderSection';
 import FollowUpInput from './FollowUpInput';
 import { useIsMobile } from '../../lib/use-mobile';
+import { releaseToolDetails } from '../../lib/atlas/tool-details';
 
 // The panel does three jobs: READ (question/response), ASK (the single
 // follow-up input at the bottom), INSPECT (context chain). Everything else
@@ -80,6 +81,14 @@ export default function FocusPanel({ onFocusNode }: { onFocusNode?: (id: string)
     setBranchContext('');
     setRoleEdit(null);
   }
+  // Release the previous node's lazily loaded tool traffic: one open node's
+  // details are worth keeping, not every node the user ever visited.
+  const lastSelectedRef = useRef(selectedNodeId);
+  useEffect(() => {
+    const prev = lastSelectedRef.current;
+    if (prev && prev !== selectedNodeId) releaseToolDetails(prev);
+    lastSelectedRef.current = selectedNodeId;
+  }, [selectedNodeId]);
 
   const node = nodes.find((n) => n.id === selectedNodeId);
   const mainScrollRef = useRef<HTMLDivElement>(null);
@@ -183,7 +192,7 @@ export default function FocusPanel({ onFocusNode }: { onFocusNode?: (id: string)
           branchContext={data.branchContext}
         />
 
-        <ProcessSection key={`p-${selectedNodeId}`} data={data} />
+        <ProcessSection key={`p-${selectedNodeId}`} nodeId={selectedNodeId!} data={data} />
 
         <ResponseSection
           key={`r-${selectedNodeId}`}

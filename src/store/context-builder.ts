@@ -402,6 +402,33 @@ function compileContext(
       messages.push({ role: 'user', content: `${RECORD_HEADER}\n${records.map(recordItem).join('\n')}` });
       sources.push({ ...attSource(records[0]), attachmentIds: records.map((a) => a.id) });
     }
+    // The canvas keeps a turn's tool fingerprint, not its traffic. The
+    // summary still tells the next question which files the turn touched
+    // (switched off) or what tools it ran (switched on), so removing the
+    // full attachments never loses the file pointers.
+    const summary = node.data.toolSummary ?? [];
+    if (summary.length > 0) {
+      const where = node.data.agentSession?.cwd ?? node.data.importSource?.cwd;
+      const fileParts = new Map<string, Set<string>>();
+      for (const entry of summary) {
+        if (!entry.paths?.length || !entry.op) continue;
+        const set = fileParts.get(entry.op) ?? new Set<string>();
+        for (const p of entry.paths) set.add(p.split('/').filter(Boolean).pop() ?? p);
+        fileParts.set(entry.op, set);
+      }
+      if (node.data.toolForwarded) {
+        const lines = summary.map((entry) => {
+          const files = entry.paths?.length ? ` — ${entry.paths.join(', ')}` : '';
+          return `- ${entry.name} ×${entry.count}${files}`;
+        });
+        messages.push({ role: 'user', content: `${RECORD_HEADER}\n${lines.join('\n')}` });
+        sources.push({ layer, nodeId: node.id, part: 'attachment' });
+      } else if (fileParts.size > 0) {
+        const parts = [...fileParts.entries()].map(([op, set]) => `${op}: ${[...set].join(', ')}`);
+        messages.push({ role: 'user', content: `[Files this turn touched${where ? ` in ${where}` : ''} — contents not included] ${parts.join('; ')}` });
+        sources.push({ layer, nodeId: node.id, part: 'attachment' });
+      }
+    }
     if (pointers.size > 0 && pointerSource) {
       const parts = [...pointers.entries()].map(([op, set]) => `${op}: ${[...set].join(', ')}`);
       const where = node.data.agentSession?.cwd ?? node.data.importSource?.cwd;

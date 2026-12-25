@@ -112,10 +112,59 @@ const finalOutput = (messages: unknown): string => {
   }
   return '';
 };
+interface PiSubMessage { role?: string; content?: PiBlock[] | string; toolCallId?: string }
+/** A child run's inline transcript: its narration steps and its tool calls,
+ *  paired the same way the parent's own turns are. */
+function subagentDetails(messages: unknown): { processTexts: string[]; tools: RunnerTool[] } {
+  if (!Array.isArray(messages)) return { processTexts: [], tools: [] };
+  const pending = new Map<string, { name: string; call: string; fullCall: string; truncated: boolean; op: RunnerTool['op']; paths: string[]; locator?: RunnerTool['locator'] }>();
+  const texts: string[] = [];
+  const tools: RunnerTool[] = [];
+  for (const raw of messages as PiSubMessage[]) {
+    const m = raw?.role === 'assistant' || raw?.role === 'toolResult' ? raw : null;
+    if (!m) continue;
+    if (m.role === 'assistant') {
+      if (Array.isArray(m.content)) {
+        for (const b of m.content) {
+          if (b?.type === 'text' && typeof b.text === 'string' && b.text.trim()) texts.push(b.text.trim());
+          if (b?.type === 'toolCall' && typeof b.id === 'string' && typeof b.name === 'string') {
+            const r = renderCall(b.name, b.arguments);
+            pending.set(b.id, { name: b.name, call: r.text, fullCall: JSON.stringify(b.arguments ?? {}), truncated: r.truncated, op: toolOpOf(b.name), paths: r.paths, ...(r.locator ? { locator: r.locator } : {}) });
+          }
+        }
+      }
+      continue;
+    }
+    const id = m.toolCallId;
+    const reg = id ? pending.get(id) : undefined;
+    if (!id || !reg) continue;
+    const fullResult = textOf(m.content);
+    const clipped = clipText(fullResult, TOOL_RESULT_LIMIT);
+    tools.push({
+      name: reg.name, call: reg.call, result: clipped.text, truncated: reg.truncated || clipped.truncated,
+      fullCall: reg.fullCall, fullResult, op: reg.op, nativeCallId: id,
+      ...(reg.paths.length ? { paths: reg.paths } : {}), ...(reg.locator ? { locator: reg.locator } : {}),
+    });
+    pending.delete(id);
+  }
+  const output = finalOutput(messages).trim();
+  const processTexts = texts.filter((t) => t && t !== output);
+  return { processTexts, tools };
+}
+
 function subagentRuns(args: unknown, content: PiBlock[] | string | undefined, details: unknown, callId: string): SubagentRun[] {
   const d = details as { results?: { agent?: string; task?: string; messages?: unknown; stderr?: string }[] } | null | undefined;
   if (Array.isArray(d?.results) && d.results.length) {
-    return d.results.map((r, i) => ({ agent: String(r.agent ?? 'agent'), task: String(r.task ?? ''), output: finalOutput(r.messages) || String(r.stderr ?? '').trim(), itemIds: [`${callId}#${i}`] }));
+    return d.results.map((r, i) => {
+      const extra = subagentDetails(r.messages);
+      return {
+        agent: String(r.agent ?? 'agent'), task: String(r.task ?? ''),
+        output: finalOutput(r.messages) || String(r.stderr ?? '').trim(),
+        itemIds: [`${callId}#${i}`],
+        ...(extra.processTexts.length ? { processTexts: extra.processTexts } : {}),
+        ...(extra.tools.length ? { tools: extra.tools } : {}),
+      };
+    });
   }
   const a = (args && typeof args === 'object' ? args : {}) as { agent?: string; task?: string; tasks?: { agent?: string; task?: string }[]; chain?: { agent?: string; task?: string }[] };
   const asked = Array.isArray(a.tasks) && a.tasks.length ? a.tasks : Array.isArray(a.chain) && a.chain.length ? a.chain : (a.agent || a.task) ? [{ agent: a.agent, task: a.task }] : [];

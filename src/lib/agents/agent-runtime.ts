@@ -625,19 +625,32 @@ export async function adoptAgentTurn(nodeId: string, session: { runtime: AgentRu
     if (idx < 0) idx = qa.length - 1;
     if (idx < 0) return why('no turn in file yet');
     const turn = qa[idx];
-    const toolAtts = turn.data.attachments ?? [];
+    const declaredPaths: { paths?: string[] }[] = [
+      ...(turn.data.attachments ?? []),
+      ...(turn.data.toolSummary ?? []).filter((s) => s.paths?.length),
+    ];
     // what the file system saw change, beyond what the tools declared:
     // a shell redirect, a script's output — one footprint attachment
-    const fsAtt = fsFootprint(session, toolAtts);
-    const agentAtts = fsAtt ? [...toolAtts, fsAtt] : toolAtts;
+    const fsAtt = fsFootprint(session, declaredPaths);
     useStore.setState((st) => ({
       nodes: st.nodes.map((n) => n.id === nodeId
         ? { ...n, data: {
             ...n.data,
-            attachments: [...(n.data.attachments ?? []).filter((a) => !a.op), ...agentAtts],
+            // tool traffic stays in the session file; only the file-system
+            // footprint (when it says something the tools did not) rides here
+            attachments: [
+              ...(n.data.attachments ?? []).filter((a) => !a.op && !a.name.startsWith('tool: ')),
+              ...(fsAtt ? [fsAtt] : []),
+            ],
             // footprints are pointers, not contents: an agent turn's tool
             // outputs stay out of downstream context unless brought back by hand
-            excludedAttachmentIds: [...new Set([...(n.data.excludedAttachmentIds ?? []), ...agentAtts.map((a) => a.id)])],
+            excludedAttachmentIds: [...new Set([...(n.data.excludedAttachmentIds ?? []), ...(fsAtt ? [fsAtt.id] : [])])],
+            ...(turn.data.toolSummary?.length ? {
+              toolSummary: turn.data.toolSummary,
+              toolTokenCount: turn.data.toolTokenCount,
+              toolDetailsDeferred: true,
+            } : {}),
+            ...(n.data.toolForwarded === undefined ? { toolForwarded: false } : {}),
             // the thinking the session file counted, on the version this run answered
             ...(turn.data.reasoningTokens?.[0] ? { reasoningTokens: Object.assign([...(n.data.reasoningTokens ?? [])], { [n.data.responseIndex]: turn.data.reasoningTokens[0] }) } : {}),
             importSource: turn.data.importSource,
@@ -646,7 +659,8 @@ export async function adoptAgentTurn(nodeId: string, session: { runtime: AgentRu
             // asked) and the live sweep never rewrites it from the file
             source: turn.data.source ?? { question: turn.data.question, response: turn.data.response },
             ...(turn.data.processText ? { processText: turn.data.processText } : {}),
-            ...(turn.data.processTraces?.length ? { processTraces: turn.data.processTraces } : {}),
+            ...(turn.data.processTexts?.length ? { processTexts: turn.data.processTexts } : {}),
+            ...(turn.data.processTraces?.length ? { processTraces: turn.data.processTraces.filter((t) => t.status === 'error') } : {}),
             agentTrace: undefined,
           } }
         : n),
@@ -722,7 +736,7 @@ export async function allowLocation(dir: string, remove = false): Promise<void> 
  *  "write", the why layer's join key like any footprint. */
 function fsFootprint(
   session: { cwd: string; changes?: { changed: string[]; added: string[]; removed: string[]; truncated?: boolean } },
-  toolAtts: import('../../types').Attachment[],
+  toolAtts: { paths?: string[] }[],
 ): import('../../types').Attachment | null {
   const ch = session.changes;
   if (!ch) return null;

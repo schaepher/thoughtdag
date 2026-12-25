@@ -19,12 +19,13 @@ writeFileSync(entry, `
   export { PiSessionCollector } from '${process.cwd()}/src/lib/adapters/pi-session.ts';
   export { ClaudeSessionCollector } from '${process.cwd()}/src/lib/adapters/claude-code-session.ts';
   export { DshSessionCollector } from '${process.cwd()}/src/lib/adapters/dsh-session.ts';
+  export { CodexSessionCollector } from '${process.cwd()}/src/lib/adapters/codex-session.ts';
   export { adoptSubagentSessions } from '${process.cwd()}/src/lib/adapters/shared.ts';
   export { cardFromHead } from '${process.cwd()}/src/lib/atlas/discover.ts';
 `);
 const out = join(dir, 'bundle.mjs');
 await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent', define: { 'import.meta.env.DEV': 'false', 'import.meta.env': '{}' } });
-const { PiSessionCollector, ClaudeSessionCollector, DshSessionCollector, adoptSubagentSessions, cardFromHead } = await import(out);
+const { PiSessionCollector, ClaudeSessionCollector, DshSessionCollector, CodexSessionCollector, adoptSubagentSessions, cardFromHead } = await import(out);
 
 // ── Pi: three parallel runs in one tool result, details carried whole ──
 const pi = new PiSessionCollector();
@@ -34,7 +35,12 @@ L({ type: 'message', id: 'u1', parentId: null, timestamp: 1, message: { role: 'u
 L({ type: 'message', id: 'a1', parentId: 'u1', message: { role: 'assistant', content: [{ type: 'text', text: '分头去查。' }, { type: 'toolCall', id: 'call-1', name: 'subagent', arguments: { tasks: [{ agent: 'scout', task: '查 A' }, { agent: 'scout', task: '查 B' }, { agent: 'reviewer', task: '看 C' }] } }] } });
 L({ type: 'message', id: 'r1', parentId: 'a1', message: { role: 'toolResult', toolCallId: 'call-1', toolName: 'subagent', content: [{ type: 'text', text: '(3 results)' }],
   details: { mode: 'parallel', results: [
-    { agent: 'scout', task: '查 A', messages: [{ role: 'user', content: [{ type: 'text', text: '查 A' }] }, { role: 'assistant', content: [{ type: 'text', text: 'A 是这样' }] }] },
+    { agent: 'scout', task: '查 A', messages: [
+      { role: 'user', content: [{ type: 'text', text: '查 A' }] },
+      { role: 'assistant', content: [{ type: 'text', text: '先读入口。' }, { type: 'toolCall', id: 'sa1', name: 'read', arguments: { path: '/w/a.ts' } }] },
+      { role: 'toolResult', toolCallId: 'sa1', content: [{ type: 'text', text: 'export const a = 1' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'A 是这样' }] },
+    ] },
     { agent: 'scout', task: '查 B', messages: [{ role: 'assistant', content: [{ type: 'text', text: 'B 是那样' }] }] },
     { agent: 'reviewer', task: '看 C', messages: [{ role: 'assistant', content: [{ type: 'text', text: 'C 没问题' }] }] },
   ] } } });
@@ -49,6 +55,10 @@ assert.equal(kids.length, 3, 'three subagent children');
 assert.deepEqual(kids.map((k) => k.data.question), ['[scout] 查 A', '[scout] 查 B', '[reviewer] 看 C']);
 assert.deepEqual(kids.map((k) => k.data.response), ['A 是这样', 'B 是那样', 'C 没问题']);
 assert.ok(kids.every((k) => k.data.isBranch), 'children are branch nodes');
+assert.ok((kids[0].data.processTexts ?? []).includes('先读入口。'), 'a Pi child keeps its narration in processTexts');
+assert.ok((kids[0].data.toolSummary ?? []).some((x) => x.name === 'read' && x.paths?.includes('/w/a.ts')), 'a Pi child keeps its tool fingerprint');
+assert.equal(kids[0].data.toolDetailsDeferred, true);
+assert.ok(!(kids[0].data.attachments ?? []).some((a) => a.name.startsWith('tool: ')), 'a Pi child keeps no tool attachments');
 const t1 = turns[0], t2 = turns[1];
 assert.ok(kids.every((k) => k.data.importSource.subagent.of === t1.data.importSource.itemIds[0]), 'children name their turn');
 assert.ok(kids.every((k) => g.edges.some((e) => e.source === t1.id && e.target === k.id && e.data?.isBranchFromSelection)), 'branch edges from the turn');
@@ -99,7 +109,9 @@ assert.equal(ccTurns.length, 2); assert.equal(ccKids.length, 1);
 assert.equal(ccKids[0].data.question, '[Explore] 摸清目录');
 assert.equal(ccKids[0].data.response, '三个包：a、b、c');
 assert.deepEqual(ccKids[0].data.importSource.itemIds, ['toolu_1', 'agent-x'], 'call id first, the child session id once adopted');
-assert.ok((ccKids[0].data.attachments ?? []).length >= 1, 'the child carries the sidechain tool footprint');
+assert.ok((ccKids[0].data.toolSummary ?? []).length >= 1, 'the child carries the sidechain tool fingerprint');
+assert.equal(ccKids[0].data.toolDetailsDeferred, true, 'the child detail is deferred to its session file');
+assert.ok(!(ccKids[0].data.attachments ?? []).some((a) => a.name.startsWith('tool: ')), 'tool traffic is not kept as attachments');
 assert.equal(ccTurns[1].position.x, ccTurns[0].position.x, 'the next turn keeps the main column');
 console.log('claude-code: Agent call → child; sidechain adopted with its tools');
 
@@ -115,6 +127,39 @@ adoptSubagentSessions(turnsByTime, [
 assert.equal(turnsByTime[0].subagents?.length, 1); assert.equal(turnsByTime[0].subagents[0].output, '十二个依赖'); assert.equal(turnsByTime[0].subagents[0].tools?.length, 1);
 assert.equal(turnsByTime[1].subagents?.length, 1); assert.equal(turnsByTime[1].subagents[0].task, '跑测试');
 console.log('codex: children paired by time with the turn they started under');
+
+
+// ── Codex: the child rollout names its parent; its narration and tools land on the branch ──
+const cxParent = new CodexSessionCollector();
+const CP = (o) => cxParent.feedLine(JSON.stringify(o));
+CP({ type: 'session_meta', payload: { id: 'cx-parent', cwd: '/w', timestamp: '2026-12-01T10:00:00Z' } });
+CP({ type: 'turn_context', payload: { turn_id: 'pt1' }, timestamp: '2026-12-01T10:00:00Z' });
+CP({ type: 'response_item', timestamp: '2026-12-01T10:00:01Z', payload: { type: 'message', id: 'pu1', role: 'user', content: [{ type: 'input_text', text: '检查前端网络' }] } });
+CP({ type: 'response_item', timestamp: '2026-12-01T10:00:02Z', payload: { type: 'message', id: 'pa1', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: '已安排子代理。' }] } });
+const cxChild = new CodexSessionCollector();
+const CC = (o) => cxChild.feedLine(JSON.stringify(o));
+CC({ type: 'session_meta', payload: { id: 'cx-child', cwd: '/w', parent_thread_id: 'cx-parent', timestamp: '2026-12-01T10:00:30Z' } });
+CC({ type: 'turn_context', payload: { turn_id: 'ct1' }, timestamp: '2026-12-01T10:00:30Z' });
+CC({ type: 'response_item', timestamp: '2026-12-01T10:00:30Z', payload: { type: 'message', id: 'cu1', role: 'user', content: [{ type: 'input_text', text: '检查前端网络' }] } });
+CC({ type: 'response_item', timestamp: '2026-12-01T10:00:31Z', payload: { type: 'message', id: 'ca1', role: 'assistant', phase: 'commentary', content: [{ type: 'output_text', text: '开始检查。' }] } });
+CC({ type: 'response_item', timestamp: '2026-12-01T10:00:32Z', payload: { type: 'function_call', name: 'exec_command', call_id: 'cx-c1', arguments: '{"cmd":"ls /w/frontend"}' } });
+CC({ type: 'response_item', timestamp: '2026-12-01T10:00:33Z', payload: { type: 'function_call_output', call_id: 'cx-c1', output: 'net.js' } });
+CC({ type: 'response_item', timestamp: '2026-12-01T10:00:34Z', payload: { type: 'message', id: 'ca2', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: '前端只连接配置的服务器。' }] } });
+const cxChildSub = cxChild.toSubagentSession();
+assert.ok(cxChildSub && cxChildSub.sessionId === 'cx-child', 'a Codex child rollout reads as a subagent transcript');
+const cxConv = cxParent.toConversation();
+cxConv.adopt([cxChildSub]);
+const cxGraph = cxConv.build();
+const cxMain = cxGraph.nodes.filter((n) => n.data.importSource && !n.data.importSource.subagent);
+const cxKids = cxGraph.nodes.filter((n) => n.data.importSource?.subagent);
+assert.equal(cxMain.length, 1, 'the parent turn stays one card');
+assert.equal(cxKids.length, 1, 'the child rollout becomes a branch card');
+assert.equal(cxKids[0].data.agentSession?.sessionId, 'cx-child', 'the Codex branch card names its own session');
+assert.ok((cxKids[0].data.processTexts ?? []).includes('开始检查。'), 'Codex child narration is kept in processTexts');
+assert.equal(cxKids[0].data.toolDetailsDeferred, true);
+assert.ok((cxKids[0].data.toolSummary ?? []).length >= 1);
+assert.ok(!(cxKids[0].data.attachments ?? []).some((a) => a.name.startsWith('tool: ')), 'Codex child keeps no tool attachments');
+console.log('codex: child rollout → branch with its own session id, narration and tool summary');
 
 // ── DSH: catalog links the run to the child; its wrapped prompt never matches ──
 const DSH_PARENT = 'session-dsh-parent';
@@ -178,7 +223,11 @@ assert.equal(dshKids[0].data.question, '[frontend-audit] Audit frontend');
 assert.equal(dshKids[0].data.response, '子代理报告：只连接用户配置的服务器。');
 assert.ok(dshKids[0].data.isBranch, 'the DSH child is a branch node');
 assert.deepEqual(dshKids[0].data.importSource.itemIds, ['call-1', DSH_CHILD]);
-assert.ok((dshKids[0].data.attachments ?? []).length >= 1, 'the DSH child branch carries its own tools');
+assert.ok((dshKids[0].data.toolSummary ?? []).length >= 1, 'the DSH child branch carries its tool fingerprint');
+assert.equal(dshKids[0].data.toolDetailsDeferred, true, 'the DSH child detail is deferred');
+assert.equal(dshKids[0].data.agentSession?.sessionId, DSH_CHILD, 'the DSH child card names its own session, not the parent');
+assert.ok((dshKids[0].data.processTexts ?? []).includes('开始检查。'), 'the DSH child narration is kept in processTexts');
+assert.ok(!(dshKids[0].data.attachments ?? []).some((a) => a.name.startsWith('tool: ')), 'the DSH child does not keep tool attachments');
 assert.equal(dshKids[0].data.importSource.subagent.of, 'u1');
 console.log('dsh: catalog + child session → one branch with its own tools');
 
