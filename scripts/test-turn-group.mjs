@@ -150,6 +150,22 @@ check('group size clamps to 1..100', clampGroupSize(0) === 1 && clampGroupSize(1
   const turns = collectTurns(nodes, 'canvas', 'canvas');
   check('projection: frame excluded, Q&A turns collected', turns.length === 2 && turns[0].id === 'a');
   check('projection: running turn not forkable', isForkable(nodes[1]) === false && turns[1].status === 'running');
+  const branch = {
+    id: 's',
+    data: {
+      question: '[scout] 查一点东西', response: '报告', responses: ['报告'], responseIndex: 0,
+      isLoading: false, isCollapsed: true, isEditing: false, isEditingResponse: false,
+      tokenCount: 0, highlights: [], highlightMode: 'tag', attachments: [],
+      excludedAttachmentIds: [], includedAttachmentIds: [], roleMode: 'inherit',
+      isRoot: false, isBranch: true,
+      importSource: {
+        runner: 'pi', sessionId: 'canvas', itemIds: ['call-1', 'agent-x'],
+        subagent: { agent: 'scout', of: 'a' },
+      },
+    },
+  };
+  check('projection: a subagent branch is not a grouping turn',
+    collectTurns([...nodes, branch], 'canvas', 'canvas').length === 2);
   const card = toGroupCard({ id: 'g', sessionId: 'canvas', planRevision: 0, startSeq: 21, endSeq: 40, turnCount: 20, title: '', summary: '', summaryState: 'empty', summaryRev: 0, groupType: 'fixed', state: 'sealed', origin: 'auto_fixed', createdAt: '', updatedAt: '' });
   check('GroupCard title falls back to the range', card.title.includes('21') && card.rangeLabel === 'Turn 21–40 · 20 Turns');
   const outline = toTurnOutline(turns[0], 2);
@@ -243,6 +259,64 @@ check('group size clamps to 1..100', clampGroupSize(0) === 1 && clampGroupSize(1
       const r = collapseTurnGroups(oneNodes, oneEdges, one, oneTurns);
       return r.nodes.length === 20 && r.edges.length === 19 && r.groupNodes.size === 0;
     })());
+}
+
+// ── subagent branches: visible, and never counted as turns ──
+{
+  const makeMain = (i) => ({
+    id: `sb${i}`, type: 'thought', position: { x: 0, y: (i - 1) * 336 },
+    data: {
+      question: `q${i}`, response: `r${i}`, responses: [`r${i}`], responseIndex: 0,
+      isLoading: false, isCollapsed: true, isEditing: false, isEditingResponse: false,
+      tokenCount: 0, highlights: [], highlightMode: 'tag',
+      attachments: [], excludedAttachmentIds: [], includedAttachmentIds: [],
+      roleMode: 'inherit', isRoot: i === 1, isBranch: false,
+      importSource: { runner: 'pi', sessionId: 'session-branch', itemIds: [`u${i}`] },
+    },
+  });
+  const makeSub = (i) => ({
+    id: `sub${i}`, type: 'thought', position: { x: 600, y: (i - 1) * 160 },
+    data: {
+      question: `[scout] 查 ${i}`, response: `报告 ${i}`, responses: [`报告 ${i}`], responseIndex: 0,
+      isLoading: false, isCollapsed: true, isEditing: false, isEditingResponse: false,
+      tokenCount: 0, highlights: [], highlightMode: 'tag',
+      attachments: [], excludedAttachmentIds: [], includedAttachmentIds: [],
+      roleMode: 'inherit', isRoot: false, isBranch: true,
+      importSource: {
+        runner: 'pi', sessionId: 'session-branch', itemIds: [`call-${i}`],
+        subagent: { agent: 'scout', of: 'u1' },
+      },
+    },
+  });
+  const main = Array.from({ length: 25 }, (_, i) => makeMain(i + 1));
+  const subs = Array.from({ length: 3 }, (_, i) => makeSub(i + 1));
+  // A real import interleaves the children right after the turn that ran them.
+  const nodes = [main[0], ...subs, ...main.slice(1)];
+  const edges = [
+    ...Array.from({ length: 24 }, (_, i) => ({ id: `se${i + 1}`, source: `sb${i + 1}`, target: `sb${i + 2}` })),
+    ...subs.map((s, i) => ({
+      id: `sbranch${i + 1}`, source: 'sb1', target: s.id,
+      data: { isBranchFromSelection: true, branchYRatio: 0.5 },
+    })),
+  ];
+  const turns = collectCanvasTurns(nodes, { sessionId: 'session-branch' });
+  const plan = emptyPlan('session-branch', 20);
+  for (const turn of turns) appendTurn(plan, turn);
+  const graph = collapseTurnGroups(nodes, edges, plan, turns);
+  const groupNodeId = `${TURN_GROUP_NODE_PREFIX}${plan.groups[0].id}`;
+
+  check('canvas: subagent branches do not count as turns', turns.length === 25,
+    `got ${turns.length}`);
+  check('canvas: subagent branches do not shift group boundaries',
+    plan.groups.length === 2 && plan.groups[1].startSeq === 21 && plan.groups[1].endSeq === 25,
+    JSON.stringify(plan.groups.map((g) => [g.startSeq, g.endSeq])));
+  check('canvas: subagent branches stay visible when their parent group collapses',
+    graph.nodes.length === 9 && graph.groupNodes.size === 1
+    && subs.every((s) => !graph.hiddenTurnIds.has(s.id) && !graph.turnToGroupNode.has(s.id)),
+    `nodes=${graph.nodes.length} hidden=${graph.hiddenTurnIds.size}`);
+  check('canvas: a subagent branch hangs off the group node that replaced its parent',
+    subs.every((s) => graph.edges.some((e) => e.id === `sbranch${s.id.slice(3)}`
+      && e.source === groupNodeId && e.target === s.id)));
 }
 
 // ── last group layout: a fold-split tail is one top-to-bottom chain ──

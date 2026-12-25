@@ -15,6 +15,9 @@ export function isTurnNode(n: ThoughtNode): boolean {
   const k = n.data.stepKind;
   if (k === 'frame' || k === 'handoff' || k === 'handover' || (k && CONTENT_KINDS.has(k))) return false;
   if (n.data.isEvaluator) return false;
+  // A subagent's run is a side branch of its launch turn, not a turn of the
+  // conversation: grouping neither counts nor hides it.
+  if (n.data.importSource?.subagent) return false;
   // a human/step turn carries a question or response; an empty ask node
   // (awaiting input) is not yet a committed turn
   if (!n.data.question && !n.data.response && !n.data.isLoading) return false;
