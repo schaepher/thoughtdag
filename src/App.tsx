@@ -315,9 +315,12 @@ function Canvas() {
   const condenseRunState = useUiStore((s) => s.condenseRun);
   const condenseBuilding = condenseRunState.status === 'building';
   const isParadigm = useProjects((s) => s.projects.find((p) => p.id === s.activeId)?.kind === 'paradigm');
+  const canvasExpandedTurnGroups = useUiStore((s) => s.canvasExpandedTurnGroups);
   const groupedGraph = useMemo(
-    () => (isParadigm ? identityTurnGraph(nodes, edges) : collapseTurnGroups(nodes, edges, turnGroups.plan, turnGroups.turns)),
-    [isParadigm, nodes, edges, turnGroups.plan, turnGroups.turns],
+    () => (isParadigm
+      ? identityTurnGraph(nodes, edges)
+      : collapseTurnGroups(nodes, edges, turnGroups.plan, turnGroups.turns, new Set(canvasExpandedTurnGroups))),
+    [isParadigm, nodes, edges, turnGroups.plan, turnGroups.turns, canvasExpandedTurnGroups],
   );
   const straightenedLastGroup = useRef<string | null>(null);
   const lastTurnGroup = turnGroups.plan.groups[turnGroups.plan.groups.length - 1];

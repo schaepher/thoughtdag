@@ -76,8 +76,9 @@ export function collapseTurnGroups(
   edges: ThoughtEdge[],
   plan: GroupPlan,
   turns: TurnRef[],
+  expandedGroupIds?: ReadonlySet<string>,
 ): CollapsedTurnGraph {
-  const collapsed = plan.groups.slice(0, -1);
+  const collapsed = plan.groups.slice(0, -1).filter((g) => !expandedGroupIds?.has(g.id));
   const emptyResult = identityTurnGraph(nodes, edges);
   if (collapsed.length === 0 || turns.length === 0) return emptyResult;
 

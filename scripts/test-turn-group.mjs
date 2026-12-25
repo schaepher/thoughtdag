@@ -259,6 +259,18 @@ check('group size clamps to 1..100', clampGroupSize(0) === 1 && clampGroupSize(1
       const r = collapseTurnGroups(oneNodes, oneEdges, one, oneTurns);
       return r.nodes.length === 20 && r.edges.length === 19 && r.groupNodes.size === 0;
     })());
+  const expanded = collapseTurnGroups(nodes, edges, plan, turns, new Set([plan.groups[0].id]));
+  check('canvas: expanding one group shows its turns and removes only its group node',
+    expanded.nodes.length === 36 && expanded.hiddenTurnIds.size === 80
+    && expanded.groupNodes.size === 4 && !expanded.groupNodes.has(groupIds[0])
+    && nodes.slice(0, 20).every((n) => !expanded.hiddenTurnIds.has(n.id)),
+    `nodes=${expanded.nodes.length} hidden=${expanded.hiddenTurnIds.size} groups=${expanded.groupNodes.size}`);
+  check('canvas: an expanded group keeps its internal edges and rewires its boundary',
+    expanded.edges.length === 35
+    && expanded.edges.some((e) => e.id === 'e1') && expanded.edges.some((e) => e.id === 'e19')
+    && expanded.edges.some((e) => e.id === 'e20' && e.source === 't20' && e.target === groupIds[1])
+    && !expanded.edges.some((e) => e.id === 'e21'),
+    `edges=${expanded.edges.length}`);
 }
 
 // ── subagent branches: visible, and never counted as turns ──
@@ -317,6 +329,12 @@ check('group size clamps to 1..100', clampGroupSize(0) === 1 && clampGroupSize(1
   check('canvas: a subagent branch hangs off the group node that replaced its parent',
     subs.every((s) => graph.edges.some((e) => e.id === `sbranch${s.id.slice(3)}`
       && e.source === groupNodeId && e.target === s.id)));
+  const expanded = collapseTurnGroups(nodes, edges, plan, turns, new Set([plan.groups[0].id]));
+  check('canvas: expanding a group returns its branch edges to the real parent turn',
+    expanded.nodes.length === 28 && expanded.hiddenTurnIds.size === 0 && expanded.groupNodes.size === 0
+    && subs.every((s) => expanded.edges.some((e) => e.id === `sbranch${s.id.slice(3)}`
+      && e.source === 'sb1' && e.target === s.id)),
+    `nodes=${expanded.nodes.length} hidden=${expanded.hiddenTurnIds.size}`);
 }
 
 // ── last group layout: a fold-split tail is one top-to-bottom chain ──

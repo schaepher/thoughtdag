@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight, GitBranch, Layers, Loader2, RefreshCw, Sparkles, Split, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, GitBranch, Layers, Loader2, Maximize2, Minimize2, RefreshCw, Sparkles, Split, X } from 'lucide-react';
 import { useStore } from '../store';
 import { useUiStore, toast } from '../lib/ui-store';
 import { useT, fmt } from '../i18n';
@@ -190,6 +190,8 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
   const open = useUiStore((s) => s.turnGroupsOpen);
   const setOpen = useUiStore((s) => s.setTurnGroupsOpen);
   const focusRequest = useUiStore((s) => s.turnGroupFocusRequest);
+  const canvasExpandedIds = useUiStore((s) => s.canvasExpandedTurnGroups);
+  const toggleCanvasGroup = useUiStore((s) => s.toggleTurnGroupOnCanvas);
   const nodes = useStore((s) => s.nodes);
   const t = useT();
   const { turns, meta, plan, commitPlan, updateMeta } = turnGroups;
@@ -326,6 +328,7 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
 
   const detailNode = detailTurnId ? nodes.find((n) => n.id === detailTurnId) : undefined;
   const violations = validatePlan(plan, turns);
+  const lastGroupId = plan.groups[plan.groups.length - 1]?.id;
 
   return createPortal((
     <div className="fixed inset-0 z-[60] bg-ink/30 backdrop-blur-sm flex items-center justify-center p-6" onClick={close}>
@@ -371,6 +374,7 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
             const status = groupStatus(g, turns);
             const forkCount = forkCountForTurns(links, members.map((m) => m.id));
             const summarizing = busy === g.id;
+            const isCanvasExpanded = canvasExpandedIds.includes(g.id);
             return (
               <div key={g.id} className="border border-line rounded-xl bg-surface" data-group-card={g.id}>
                 <div
@@ -410,6 +414,19 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
                       )}
                     </div>
                   </div>
+                  {g.id !== lastGroupId && (
+                    <button
+                      className={`shrink-0 mt-0.5 rounded p-0.5 transition-colors ${isCanvasExpanded ? 'text-accent bg-accent/10' : 'text-ink-faint hover:text-accent'}`}
+                      onClick={(e) => { e.stopPropagation(); toggleCanvasGroup(g.id); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}
+                      aria-label={`${isCanvasExpanded ? t('tg.canvasCollapse') : t('tg.canvasExpand')} ${card.rangeLabel}`}
+                      aria-pressed={isCanvasExpanded}
+                      title={isCanvasExpanded ? t('tg.canvasCollapse') : t('tg.canvasExpand')}
+                      data-group-canvas-toggle={g.id}
+                    >
+                      {isCanvasExpanded ? <Minimize2 size={13} strokeWidth={1.75} /> : <Maximize2 size={13} strokeWidth={1.75} />}
+                    </button>
+                  )}
                   <button
                     className="shrink-0 mt-0.5 text-ink-faint hover:text-accent disabled:opacity-40"
                     onClick={(e) => { e.stopPropagation(); void summarize(g); }}

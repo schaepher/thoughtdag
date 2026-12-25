@@ -170,6 +170,9 @@ interface UiState {
   /** A canvas group-node click asks the panel to open and expand this group. */
   turnGroupFocusRequest: { groupId: string; nonce: number } | null;
   focusTurnGroup: (groupId: string) => void;
+  /** Groups currently shown as their own turn nodes on the canvas. */
+  canvasExpandedTurnGroups: string[];
+  toggleTurnGroupOnCanvas: (groupId: string) => void;
   setMemoryManagerOpen: (open: boolean) => void;
   /** Browser-side API key dialog (the .env-free path in). */
   apiKeyModalOpen: boolean;
@@ -379,6 +382,12 @@ export const useUiStore = create<UiState>((set, get) => ({
   focusTurnGroup: (groupId) => set((s) => ({
     turnGroupsOpen: true,
     turnGroupFocusRequest: { groupId, nonce: (s.turnGroupFocusRequest?.nonce ?? 0) + 1 },
+  })),
+  canvasExpandedTurnGroups: [],
+  toggleTurnGroupOnCanvas: (groupId) => set((s) => ({
+    canvasExpandedTurnGroups: s.canvasExpandedTurnGroups.includes(groupId)
+      ? s.canvasExpandedTurnGroups.filter((id) => id !== groupId)
+      : [...s.canvasExpandedTurnGroups, groupId],
   })),
   setMemoryManagerOpen: (open) => set({ memoryManagerOpen: open }),
   releaseNotesOpen: false,
