@@ -18,8 +18,9 @@ export interface ImportableConversation {
   sessionId?: string;
   build: () => { nodes: ThoughtNode[]; edges: ThoughtEdge[] };
   /** Session adapters whose runner keeps subagent transcripts in files of
-      their own (Claude Code sidechains, Codex child rollouts) accept them
-      here before `build`: each becomes a branch off the turn that spawned it. */
+      their own (Claude Code sidechains, Codex child rollouts, DSH child
+      sessions) accept them here before `build`: each becomes a branch off
+      the turn that spawned it. */
   adopt?: (subs: import('./adapters/shared').SubagentSession[]) => void;
 }
 

@@ -2,7 +2,9 @@
 // Subagent fan-out on the canvas: a Pi turn whose `subagent` tool ran three agents becomes one turn
 // node with three branch children; a Claude Code turn that launched an Agent gets a child too, and
 // adopting the agent's own sidechain file gives that child its tool footprint. A child never takes
-// the main column: the next turn still continues the chain.
+// the main column: the next turn still continues the chain. DSH names its child in the parent's
+// catalog and keeps the transcript in that child's own session file, which the atlas hides and the
+// parent adopts as a branch.
 //
 // Run: node scripts/test-subagents.mjs
 import { build } from 'esbuild';
@@ -16,11 +18,13 @@ const entry = join(dir, 'entry.mjs');
 writeFileSync(entry, `
   export { PiSessionCollector } from '${process.cwd()}/src/lib/adapters/pi-session.ts';
   export { ClaudeSessionCollector } from '${process.cwd()}/src/lib/adapters/claude-code-session.ts';
+  export { DshSessionCollector } from '${process.cwd()}/src/lib/adapters/dsh-session.ts';
   export { adoptSubagentSessions } from '${process.cwd()}/src/lib/adapters/shared.ts';
+  export { cardFromHead } from '${process.cwd()}/src/lib/atlas/discover.ts';
 `);
 const out = join(dir, 'bundle.mjs');
 await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent', define: { 'import.meta.env.DEV': 'false', 'import.meta.env': '{}' } });
-const { PiSessionCollector, ClaudeSessionCollector, adoptSubagentSessions } = await import(out);
+const { PiSessionCollector, ClaudeSessionCollector, DshSessionCollector, adoptSubagentSessions, cardFromHead } = await import(out);
 
 // ── Pi: three parallel runs in one tool result, details carried whole ──
 const pi = new PiSessionCollector();
@@ -111,6 +115,87 @@ adoptSubagentSessions(turnsByTime, [
 assert.equal(turnsByTime[0].subagents?.length, 1); assert.equal(turnsByTime[0].subagents[0].output, '十二个依赖'); assert.equal(turnsByTime[0].subagents[0].tools?.length, 1);
 assert.equal(turnsByTime[1].subagents?.length, 1); assert.equal(turnsByTime[1].subagents[0].task, '跑测试');
 console.log('codex: children paired by time with the turn they started under');
+
+// ── DSH: catalog links the run to the child; its wrapped prompt never matches ──
+const DSH_PARENT = 'session-dsh-parent';
+const DSH_CHILD = 'child-dsh-a';
+const DSH_PROMPT = 'Audit the frontend network paths; read only.';
+const DSH_CHILD_PROMPT = `${DSH_PROMPT}\n\nYou are a subagent. Report to your parent.`;
+const byIdTurns = [{
+  question: 'parent', response: '', itemIds: ['u'], tools: [],
+  subagents: [{ agent: 'frontend-audit', task: 'Audit frontend', output: '', itemIds: ['call-1', DSH_CHILD], match: DSH_PROMPT }],
+}];
+adoptSubagentSessions(byIdTurns, [{
+  runner: 'dsh', sessionId: DSH_CHILD, firstQuestion: DSH_CHILD_PROMPT,
+  turns: [{ question: DSH_CHILD_PROMPT, response: 'report', itemIds: ['c'], tools: [] }],
+}]);
+assert.equal(byIdTurns[0].subagents[0].output, 'report',
+  'a DSH child is paired by its catalog session id, not by the wrapped prompt');
+console.log('dsh: catalog child id pairs the transcript');
+
+const dshParent = new DshSessionCollector();
+const DP = (o) => dshParent.feedLine(JSON.stringify(o));
+DP({ type: 'session', version: 4, id: DSH_PARENT, createdAt: 1, cwd: '/w' });
+DP({ type: 'user/message', seq: 1, time: 1, data: { id: 'u1', source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: '请并行检查两个目录。' }] } });
+DP({ type: 'assistant/message', seq: 2, data: { turn: 1, step: 1, message: { id: 'am1', role: 'assistant', content: [{ type: 'text', text: '分头检查。' }, { type: 'tool-call', id: 'call-1', name: 'subagent', arguments: JSON.stringify({ description: 'Audit frontend', name: 'frontend-audit', prompt: DSH_PROMPT }) }] } } });
+DP({ type: 'tool/call', seq: 3, time: 3, data: { turn: 1, step: 1, callId: 'call-1', name: 'subagent', arguments: JSON.stringify({ description: 'Audit frontend', name: 'frontend-audit', prompt: DSH_PROMPT }) } });
+DP({ type: 'subagent/catalog', seq: 4, time: 4, data: { version: 3, childId: DSH_CHILD, childCreatedAt: 5, mode: 'continuable', label: 'Audit frontend', name: 'frontend-audit' } });
+DP({ type: 'tool/result', seq: 5, time: 5, data: { turn: 1, step: 1, message: { role: 'tool', source: { kind: 'tool', callId: 'call-1' }, toolCallId: 'call-1', content: [{ type: 'text', text: 'started subagent frontend-audit' }], isError: false }, meta: { kind: 'activation', name: 'frontend-audit' } } });
+DP({ type: 'assistant/message', seq: 6, data: { turn: 1, step: 2, message: { id: 'am2', role: 'assistant', content: [{ type: 'text', text: '两个审计已开始。' }] } } });
+DP({ type: 'user/message', seq: 7, time: 7, data: { id: 'settled-1', source: { kind: 'subagent-settled', form: 'notice', summary: 'Background subagent frontend-audit finished…', stopReason: 'completed', senderSessionId: DSH_CHILD }, role: 'user', content: [{ type: 'text', text: 'Background subagent frontend-audit finished…' }, { type: 'text', text: 'Its closing message:' }, { type: 'text', text: '子代理报告（来自通知）' }] } });
+DP({ type: 'assistant/message', seq: 8, data: { turn: 1, step: 3, message: { id: 'am3', role: 'assistant', content: [{ type: 'text', text: '审计结论已收齐。' }] } } });
+
+const dshChild = new DshSessionCollector();
+const DC = (o) => dshChild.feedLine(JSON.stringify(o));
+DC({ type: 'session', version: 4, id: DSH_CHILD, createdAt: 5, cwd: '/w', parentSession: DSH_PARENT, origin: 'subagent', delegationDepth: 1, agentPreset: 'standard' });
+DC({ type: 'user/message', seq: 1, time: 6, data: { id: 'cu1', source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: DSH_CHILD_PROMPT }] } });
+DC({ type: 'assistant/message', seq: 2, data: { turn: 1, step: 1, message: { id: 'cam1', role: 'assistant', content: [{ type: 'text', text: '开始检查。' }, { type: 'tool-call', id: 'cc1', name: 'read', arguments: JSON.stringify({ file_path: '/w/frontend/net.js' }) }] } } });
+DC({ type: 'tool/call', seq: 3, time: 8, data: { turn: 1, step: 1, callId: 'cc1', name: 'read', arguments: JSON.stringify({ file_path: '/w/frontend/net.js' }) } });
+DC({ type: 'tool/result', seq: 4, time: 9, data: { turn: 1, step: 1, message: { role: 'tool', source: { kind: 'tool', callId: 'cc1' }, content: [{ type: 'text', text: 'fetch(url)' }] } } });
+DC({ type: 'assistant/message', seq: 5, data: { turn: 1, step: 2, message: { id: 'cam2', role: 'assistant', content: [{ type: 'text', text: '子代理报告：只连接用户配置的服务器。' }] } } });
+
+const childSub = dshChild.toSubagentSession();
+assert.ok(childSub && childSub.runner === 'dsh' && childSub.sessionId === DSH_CHILD && childSub.firstQuestion === DSH_CHILD_PROMPT,
+  'a DSH child session reads as a subagent transcript');
+assert.equal(dshParent.toSubagentSession(), null, 'a DSH root session is not a subagent transcript');
+const dshSide = new DshSessionCollector();
+for (const l of [
+  { type: 'session', version: 4, id: 'side-dsh-1', createdAt: 1, cwd: '/w', origin: 'side' },
+  { type: 'user/message', seq: 1, time: 1, data: { id: 'su1', source: { kind: 'user' }, content: [{ type: 'text', text: 'side question' }] } },
+  { type: 'assistant/message', seq: 2, data: { turn: 1, step: 1, message: { id: 'sam1', content: [{ type: 'text', text: 'side answer' }] } } },
+]) dshSide.feedLine(JSON.stringify(l));
+assert.equal(dshSide.toSubagentSession(), null, 'a DSH side session is not a subagent transcript');
+
+const parentConv = dshParent.toConversation();
+parentConv.adopt([childSub]);
+const dshGraph = parentConv.build();
+const dshMain = dshGraph.nodes.filter((n) => n.data.importSource && !n.data.importSource.subagent);
+const dshKids = dshGraph.nodes.filter((n) => n.data.importSource?.subagent);
+assert.equal(dshMain.length, 1, 'a DSH settlement notice does not open a second parent turn');
+assert.equal(dshMain[0].data.response, '审计结论已收齐。');
+assert.equal(dshKids.length, 1, 'one DSH child branch');
+assert.equal(dshKids[0].data.question, '[frontend-audit] Audit frontend');
+assert.equal(dshKids[0].data.response, '子代理报告：只连接用户配置的服务器。');
+assert.ok(dshKids[0].data.isBranch, 'the DSH child is a branch node');
+assert.deepEqual(dshKids[0].data.importSource.itemIds, ['call-1', DSH_CHILD]);
+assert.ok((dshKids[0].data.attachments ?? []).length >= 1, 'the DSH child branch carries its own tools');
+assert.equal(dshKids[0].data.importSource.subagent.of, 'u1');
+console.log('dsh: catalog + child session → one branch with its own tools');
+
+// ── DSH atlas cards: a child session is machinery, not a conversation ──
+const dshHead = (id, extra = {}) => [
+  { type: 'session', version: 4, id, createdAt: 1, cwd: '/w', ...extra },
+  { type: 'session/title', data: { title: id } },
+].map((o) => JSON.stringify(o)).join('\n');
+const parentCard = cardFromHead('dsh-sessions', 'p/session.v4.jsonl.zstd', dshHead(DSH_PARENT), 1, 10000);
+const childCard = cardFromHead('dsh-sessions', 'p/session.v4.jsonl.zstd', dshHead(DSH_CHILD, { parentSession: DSH_PARENT, origin: 'subagent', delegationDepth: 1 }), 1, 10000);
+const sideCard = cardFromHead('dsh-sessions', 'p/session.v4.jsonl.zstd', dshHead('side-dsh-1', { origin: 'side' }), 1, 10000);
+assert.equal(parentCard.runner, 'dsh');
+assert.ok(!parentCard.subagent && !parentCard.parentSessionId, 'a DSH root card is a normal card');
+assert.equal(childCard.subagent, true, 'a DSH subagent file is hidden as a child card');
+assert.equal(childCard.parentSessionId, DSH_PARENT, 'the DSH child names its parent');
+assert.ok(!sideCard.subagent, 'a DSH side session is not a subagent card');
+console.log('dsh: atlas marks child sessions and keeps their parent link');
 
 rmSync(dir, { recursive: true, force: true });
 console.log('ok');

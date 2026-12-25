@@ -1,10 +1,11 @@
 // The subagents a session spawned, when their transcripts live in files of
 // their own: Claude Code keeps a sidechain file per agent under
 // <session>/subagents/, Codex a child rollout whose header names
-// parent_thread_id. Pi's subagent tool needs nothing here — the child keeps
-// no session, its run rides the parent's tool result. The parent conversation
-// adopts what is found before it builds, and each run becomes a branch off
-// the turn that launched it (see adapters/shared.ts).
+// parent_thread_id, and DSH a child session file whose header carries
+// origin=subagent and parentSession. Pi's subagent tool needs nothing here —
+// the child keeps no session, its run rides the parent's tool result. The
+// parent conversation adopts what is found before it builds, and each run
+// becomes a branch off the turn that launched it (see adapters/shared.ts).
 import type { ImportableConversation } from '../import-chat';
 import type { SessionCard } from './discover';
 import type { SubagentSession } from '../adapters/shared';
@@ -25,8 +26,8 @@ async function collect(c: LineCollector, next: () => Promise<string | null>): Pr
 }
 
 /** Give `conv` the transcripts of the subagents it spawned. `cards` (the atlas's scan) is how
- *  Codex children are found; Claude Code children are found by path alone, so a live refresh
- *  without cards still adopts them. A child that cannot be read leaves the parent as it is. */
+ *  Codex and DSH children are found; Claude Code children are found by path alone, so a live
+ *  refresh without cards still adopts them. A child that cannot be read leaves the parent as it is. */
 export async function withSubagents(
   conv: ImportableConversation | null,
   rootKey: string,
@@ -54,6 +55,15 @@ export async function withSubagents(
         const { CodexSessionCollector } = await import('../adapters/codex-session');
         for (const k of kids) {
           const sub = await collect(new CodexSessionCollector(), shellSessionReader(k.rootKey, k.rel)).catch(() => null);
+          if (sub) subs.push(sub);
+        }
+      }
+    } else if (conv.source === 'dsh' && cards) {
+      const kids = cards.filter((c) => c.runner === 'dsh' && c.subagent && c.parentSessionId === conv.sessionId);
+      if (kids.length) {
+        const { DshSessionCollector } = await import('../adapters/dsh-session');
+        for (const k of kids) {
+          const sub = await collect(new DshSessionCollector(), shellSessionReader(k.rootKey, k.rel)).catch(() => null);
           if (sub) subs.push(sub);
         }
       }

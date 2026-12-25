@@ -21,7 +21,7 @@ export interface SessionCard {
   mtime: number;
   size: number;
   /** A spawned subagent thread (codex parent_thread_id, claude-code
-      sidechain file) — machinery, not a conversation the user held;
+      sidechain file, dsh origin=subagent) — machinery, not a conversation the user held;
       hidden unless asked for. */
   subagent?: boolean;
   /** the session that spawned this subagent, when the file says so */
@@ -67,7 +67,7 @@ const HEAD_RETRY_BYTES = 262144;
 // The runner is detected from CONTENT, not from which root the file came
 // from — a custom directory can hold any mix of formats, and a file no
 // signature claims is skipped, never guessed at.
-function cardFromHead(rootKey: string, rel: string, head: string, mtime: number, size: number): SessionCard | null {
+export function cardFromHead(rootKey: string, rel: string, head: string, mtime: number, size: number): SessionCard | null {
   const lines: Record<string, unknown>[] = [];
   for (const raw of head.split('\n')) {
     try { lines.push(JSON.parse(raw) as Record<string, unknown>); } catch { /* truncated tail of the head */ }
@@ -85,7 +85,7 @@ function cardFromHead(rootKey: string, rel: string, head: string, mtime: number,
     const title = text ? text.split('\n')[0].slice(0, 80) : `session ${piOpen.id.slice(0, 8)}`;
     return { runner: 'pi', rootKey, rel, sessionId: piOpen.id, cwd: piOpen.cwd ?? null, title, mtime, size };
   }
-  const dshOpen = lines.find((l) => l.type === 'session' && typeof l.timestamp !== 'string') as { id?: string; cwd?: string } | undefined;
+  const dshOpen = lines.find((l) => l.type === 'session' && typeof l.timestamp !== 'string') as { id?: string; cwd?: string; origin?: string; parentSession?: string } | undefined;
   if (typeof dshOpen?.id === 'string') {
     const id = dshOpen.id;
     const titleLine = lines.filter((l) => l.type === 'session/title').at(-1) as { data?: { title?: string } } | undefined;
@@ -96,7 +96,12 @@ function cardFromHead(rootKey: string, rel: string, head: string, mtime: number,
     // not a card. A real first message lands in the head, whatever its size.
     if (!titleLine && !firstUser && size <= 4096) return null;
     const title = titleLine?.data?.title ?? firstUser ?? `session ${id.replace(/^session-/, '').slice(0, 8)}`;
-    return { runner: 'dsh', rootKey, rel, sessionId: id, cwd: dshOpen.cwd ?? null, title, mtime, size };
+    const child = dshOpen.origin === 'subagent';
+    return {
+      runner: 'dsh', rootKey, rel, sessionId: id, cwd: dshOpen.cwd ?? null, title, mtime, size,
+      ...(child ? { subagent: true } : {}),
+      ...(child && dshOpen.parentSession ? { parentSessionId: dshOpen.parentSession } : {}),
+    };
   }
   const meta = lines.find((l) => l.type === 'session_meta') as { payload?: { id?: string; cwd?: string; parent_thread_id?: string } } | undefined;
   if (meta?.payload?.id) {

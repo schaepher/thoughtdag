@@ -51,7 +51,7 @@ export interface SubagentRun {
 
 /** A subagent's transcript on disk, offered to its parent conversation before the parent builds. */
 export interface SubagentSession {
-  runner: 'claude-code' | 'codex';
+  runner: 'claude-code' | 'codex' | 'dsh';
   sessionId: string;
   firstQuestion: string;
   turns: RunnerTurn[];
@@ -194,9 +194,10 @@ export function seatTurnWork(node: ThoughtNode, turn: Pick<RunnerTurn, 'tools' |
 /** The harvest half, runner-agnostic: a SHORT experiment session becomes a
  *  branch hanging off the node it was compiled from, laid out beside the
  *  anchor — the user's canvas arrangement is never touched. */
-/** Pair a turn's delegated runs with the child transcripts on disk: a run whose `match` text opens
- *  a child session takes that child's tool footprint (and its answer, when the parent's result was
- *  empty); a child nobody asked for by text falls to the last turn that started before it. */
+/** Pair a turn's delegated runs with the child transcripts on disk: a run that names a child's
+ *  session id (DSH's catalog) pairs it exactly; otherwise the run's `match` text opens a child
+ *  session. The child's tool footprint and answer (when the parent's result was empty) are taken;
+ *  a child nobody asked for by text falls to the last turn that started before it. */
 export function adoptSubagentSessions(turns: RunnerTurn[], subs: SubagentSession[]): void {
   const used = new Set<SubagentSession>();
   const settle = (run: SubagentRun, sub: SubagentSession) => {
@@ -209,8 +210,8 @@ export function adoptSubagentSessions(turns: RunnerTurn[], subs: SubagentSession
   };
   for (const turn of turns) for (const run of turn.subagents ?? []) {
     const key = run.match?.trim();
-    if (!key) continue;
-    const sub = subs.find((x) => !used.has(x) && x.firstQuestion.trim() === key);
+    const sub = subs.find((x) => !used.has(x)
+      && (run.itemIds.includes(x.sessionId) || (!!key && x.firstQuestion.trim() === key)));
     if (sub) settle(run, sub);
   }
   for (const sub of subs) {
@@ -329,4 +330,3 @@ export function renderCall(name: string, input: unknown): string {
   }
   return JSON.stringify(input ?? {});
 }
-
