@@ -52,6 +52,7 @@ const {
   groupOfTurn, clampGroupSize, collectTurns, isForkable, groupTurns, groupStatus,
   toGroupCard, toTurnOutline, checkForkable, forkFromTurn, forkCountForTurns,
   makeNativeFork, nativeAnchorOf, displaySeqBaseForFork,
+  collectCanvasTurns, groupingSessionId,
 } = m;
 
 let pass = 0, fail = 0;
@@ -155,6 +156,34 @@ check('group size clamps to 1..100', clampGroupSize(0) === 1 && clampGroupSize(1
   check('groupTurns returns exactly the group members', groupTurns(plan, turns, plan.groups[0].id).length >= 0);
   check('groupStatus aggregates running', groupStatus(plan.groups[1], [{ seq: 21, status: 'completed' }, { seq: 22, status: 'running' }]) === 'running');
   check('groupStatus aggregates failed', groupStatus(plan.groups[1], [{ seq: 21, status: 'failed' }]) === 'failed');
+}
+
+// ── mirrored sessions: a canvas imports its turns from another session ──
+{
+  const imported = Array.from({ length: 112 }, (_, i) => ({
+    id: `mirror-${i + 1}`,
+    data: {
+      question: `q${i + 1}`, response: `r${i + 1}`, responses: [`r${i + 1}`],
+      responseIndex: 0, isLoading: false, isCollapsed: true, tokenCount: 0,
+      highlights: [], highlightMode: 'tag', attachments: [],
+      excludedAttachmentIds: [], includedAttachmentIds: [], roleMode: 'inherit',
+      isRoot: i === 0, isBranch: false,
+      importSource: { sessionId: 'session-mirror', runner: 'dsh' },
+    },
+  }));
+  const sourceSession = { sessionId: 'session-mirror' };
+  const turns = collectCanvasTurns(imported, sourceSession);
+  check('mirror canvas collects every turn from its imported session',
+    turns.length === 112 && turns[0].sessionId === 'session-mirror' && turns[0].threadId === 'session-mirror',
+    `got ${turns.length} turns`);
+  check('mirror canvas has its own grouping session, native canvases stay on canvas',
+    groupingSessionId(sourceSession) === 'session-mirror' && groupingSessionId(undefined) === 'canvas');
+  const plan = emptyPlan(groupingSessionId(sourceSession), 20);
+  for (const turn of turns) appendTurn(plan, turn);
+  check('mirror canvas groups its 112 turns by 20',
+    plan.groups.length === 6 && plan.groups[5].endSeq === 112 && plan.groups[5].state === 'open');
+  check('mirror plan invariants hold', validatePlan(plan, turns).length === 0,
+    validatePlan(plan, turns).join('; '));
 }
 
 // ── AC-08/09 fork eligibility + idempotency ──

@@ -65,6 +65,16 @@ export function collectTurns(nodes: ThoughtNode[], sessionId: string, fallbackSe
   }));
 }
 
+/** A mirrored canvas groups the session it was imported from; a native
+ *  canvas groups its own unmirrored turns under the local session. */
+export function groupingSessionId(sourceSession?: { sessionId?: string }): string {
+  return sourceSession?.sessionId ?? 'canvas';
+}
+
+export function collectCanvasTurns(nodes: ThoughtNode[], sourceSession?: { sessionId?: string }): TurnRef[] {
+  return collectTurns(nodes, groupingSessionId(sourceSession), 'canvas');
+}
+
 /** The number of Items a turn carries (user message + answer + tool calls),
  *  computed from metadata only — no body is read. */
 export function countItems(n: ThoughtNode): number {

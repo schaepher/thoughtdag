@@ -6,7 +6,7 @@ import { useUiStore, toast } from '../lib/ui-store';
 import { useT, fmt } from '../i18n';
 import { Markdown } from './Markdown';
 import type { ThoughtNode } from '../types';
-import { collectTurns, toGroupCard, toTurnOutline, groupTurns, groupStatus } from '../lib/turn-group/projection';
+import { collectCanvasTurns, groupingSessionId, toGroupCard, toTurnOutline, groupTurns, groupStatus } from '../lib/turn-group/projection';
 import { appendTurn, clonePlan, emptyPlan, validatePlan, previewRegroup, applyProposal } from '../lib/turn-group/fixed';
 import type { TurnRef, TurnGroup, ForkLink, RegroupProposal, GroupPlan } from '../lib/turn-group/types';
 import { GROUP_SIZE_PRESETS } from '../lib/turn-group/types';
@@ -191,6 +191,7 @@ export default function TurnGroupsPanel({ onLocate }: { onLocate: (nodeId: strin
   const t = useT();
 
   const activeProjectId = useProjects((s) => s.activeId) ?? '';
+  const sourceSession = useProjects((s) => s.projects.find((p) => p.id === s.activeId)?.sourceSession);
   const [meta, setMeta] = useState<TurnGroupMeta | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [detailTurnId, setDetailTurnId] = useState<string | null>(null);
@@ -198,7 +199,7 @@ export default function TurnGroupsPanel({ onLocate }: { onLocate: (nodeId: strin
   const [busy, setBusy] = useState<string | null>(null); // 'semantic' | groupId being summarized
   const [forkingId, setForkingId] = useState<string | null>(null);
 
-  const sessionId = 'canvas';
+  const sessionId = groupingSessionId(sourceSession);
   const links = useMemo<ForkLink[]>(() => meta?.forkLinks ?? [], [meta]);
 
   // Load the persisted plans/ForkLinks for the active canvas project.
@@ -208,7 +209,7 @@ export default function TurnGroupsPanel({ onLocate }: { onLocate: (nodeId: strin
     return () => { alive = false; };
   }, [activeProjectId]);
 
-  const turns = useMemo(() => collectTurns(nodes, sessionId, 'canvas'), [nodes, sessionId]);
+  const turns = useMemo(() => collectCanvasTurns(nodes, sourceSession), [nodes, sourceSession]);
 
   // Keep the plan synced with appended turns (only the OPEN tail changes).
   const plan = useMemo(() => {
