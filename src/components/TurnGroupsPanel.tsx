@@ -5,6 +5,7 @@ import { useStore } from '../store';
 import { useUiStore, toast } from '../lib/ui-store';
 import { useT, fmt } from '../i18n';
 import { Markdown } from './Markdown';
+import ProcessSection from './focus-panel/ProcessSection';
 import type { ThoughtNode } from '../types';
 import { toGroupCard, toTurnOutline, groupTurns, groupStatus } from '../lib/turn-group/projection';
 import { validatePlan, previewRegroup, applyProposal } from '../lib/turn-group/fixed';
@@ -15,6 +16,7 @@ import { makeNativeFork } from '../lib/turn-group/native-fork';
 import { requestSemanticBoundaries, proposalFromBoundaries, describeProposal } from '../lib/turn-group/semantic';
 import { generateGroupSummary, applySummary, withSummaryState, mayOverwriteSummary } from '../lib/turn-group/summary';
 import type { TurnGroupsRuntime } from '../lib/turn-group/use-turn-groups';
+import { buildGroupActivity, type GroupActivity, type TurnActivity } from '../lib/turn-group/activity';
 
 // Turn Groups panel — the L0/L1/L2 progressive presentation (design §3.1).
 //
@@ -27,12 +29,13 @@ import type { TurnGroupsRuntime } from '../lib/turn-group/use-turn-groups';
 // expanded subtree is simply not rendered. Late responses are dropped by a
 // generation counter.
 
-const ROW_H = 44;
+const ROW_H = 66;
 const OVERSCAN = 3;
 
 /** A virtual list: only rows inside the viewport (+overscan) mount. */
-function VirtualTurnList({ turns, onOpen, forkCounts, onFork, forkingId }: {
+function VirtualTurnList({ turns, activityById, onOpen, forkCounts, onFork, forkingId }: {
   turns: TurnRef[];
+  activityById: Map<string, TurnActivity>;
   onOpen: (turn: TurnRef) => void;
   forkCounts: Map<string, number>;
   onFork: (turn: TurnRef) => void;
@@ -41,7 +44,7 @@ function VirtualTurnList({ turns, onOpen, forkCounts, onFork, forkingId }: {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
-  const [viewH, setViewH] = useState(260);
+  const [viewH, setViewH] = useState(330);
 
   useEffect(() => {
     const el = ref.current;
@@ -59,7 +62,7 @@ function VirtualTurnList({ turns, onOpen, forkCounts, onFork, forkingId }: {
   return (
     <div
       ref={ref}
-      className="max-h-[260px] overflow-y-auto mt-1.5"
+      className="max-h-[330px] overflow-y-auto mt-1.5"
       onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}
       role="list"
       aria-label={t('tg.turnList')}
@@ -68,24 +71,42 @@ function VirtualTurnList({ turns, onOpen, forkCounts, onFork, forkingId }: {
         {visible.map((turn, i) => {
           const outline = toTurnOutline(turn, forkCounts.get(turn.id) ?? 0);
           const forkable = outline.forkable;
+          const activity = activityById.get(turn.id);
+          const question = activity?.question || outline.summary || '…';
+          const outcome = activity?.outcome || '';
+          const actions = [
+            (activity?.toolCount ?? 0) > 0 ? fmt(t('tg.activityTools'), { n: activity!.toolCount }) : '',
+            (activity?.fileCount ?? 0) > 0 ? fmt(t('tg.activityFiles'), { n: activity!.fileCount }) : '',
+            (activity?.changedFileCount ?? 0) > 0 ? fmt(t('tg.activityChanged'), { n: activity!.changedFileCount }) : '',
+            (activity?.subagentCount ?? 0) > 0 ? fmt(t('tg.activitySubagents'), { n: activity!.subagentCount }) : '',
+          ].filter(Boolean);
           return (
             <div
               key={turn.id}
               role="listitem"
               style={{ position: 'absolute', top: (start + i) * ROW_H, height: ROW_H, left: 0, right: 0 }}
-              className="flex items-center gap-2 px-2 border-b border-line/50"
+              className="flex items-start gap-2 px-2 py-1.5 border-b border-line/50"
               data-turn-row={turn.id}
             >
-              <span className="text-2xs font-mono text-ink-faint w-8 shrink-0">{outline.seq}</span>
+              <span className="mt-0.5 text-2xs font-mono text-ink-faint w-8 shrink-0">{outline.seq}</span>
               <button
-                className="flex-1 min-w-0 text-left text-xs text-ink truncate hover:text-accent transition-colors"
+                className="flex-1 min-w-0 text-left group"
                 onClick={() => onOpen(turn)}
                 onDoubleClick={() => onOpen(turn)}
+                title={[question, outcome].filter(Boolean).join('\n')}
                 data-turn-open={turn.id}
               >
-                {outline.summary || '…'}
+                <div className="text-xs text-ink truncate group-hover:text-accent transition-colors">{question}</div>
+                {outcome && outcome !== question && (
+                  <div className="mt-0.5 text-2xs text-ink-muted line-clamp-1">{outcome}</div>
+                )}
+                {actions.length > 0 && (
+                  <div className="mt-0.5 flex items-center gap-1.5 truncate text-2xs text-ink-faint">
+                    {actions.map((action) => <span key={action} className="shrink-0">{action}</span>)}
+                  </div>
+                )}
               </button>
-              <span className="text-2xs text-ink-faint shrink-0">{t(`tg.status.${outline.status}` as 'tg.status.completed')}</span>
+              <span className="mt-0.5 text-2xs text-ink-faint shrink-0">{t(`tg.status.${outline.status}` as 'tg.status.completed')}</span>
               {outline.forkCount > 0 && (
                 <span className="text-2xs text-accent shrink-0 inline-flex items-center gap-0.5" title={t('tg.forkBadge')}>
                   <GitBranch size={11} strokeWidth={1.75} />{outline.forkCount}
@@ -114,8 +135,19 @@ function VirtualTurnList({ turns, onOpen, forkCounts, onFork, forkingId }: {
 /** L2: the turn detail drawer — full Items, rendered only while open. */
 function TurnDetailDrawer({ node, onClose, onLocate }: { node: ThoughtNode; onClose: () => void; onLocate: (id: string) => void }) {
   const t = useT();
+  const ref = useRef<HTMLDivElement>(null);
+
+  // The detail lives after the group's virtual list and subagent block, so
+  // it can open below the drawer's visible area. Bring it into view.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      ref.current?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [node.id]);
+
   return (
-    <div className="mt-2 border border-line rounded-xl bg-surface p-3" data-turn-detail={node.id}>
+    <div ref={ref} className="mt-2 border border-line rounded-xl bg-surface p-3" data-turn-detail={node.id}>
       <div className="flex items-center gap-2 mb-2">
         <span className="text-2xs font-semibold text-ink-muted uppercase tracking-wide">{t('tg.detail')}</span>
         <div className="flex-1" />
@@ -135,6 +167,9 @@ function TurnDetailDrawer({ node, onClose, onLocate }: { node: ThoughtNode; onCl
       <div className="text-xs text-ink-muted mb-1">{t('tg.answer')}</div>
       <div className="max-h-[320px] overflow-y-auto text-sm">
         <Markdown>{node.data.response}</Markdown>
+      </div>
+      <div className="mt-3">
+        <ProcessSection nodeId={node.id} data={node.data} />
       </div>
     </div>
   );
@@ -209,8 +244,14 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
     for (const l of links) if (l.status !== 'failed') m.set(l.sourceTurnId, (m.get(l.sourceTurnId) ?? 0) + 1);
     return m;
   }, [links]);
+  const activityByGroup = useMemo<Map<string, GroupActivity>>(() => {
+    const map = new Map<string, GroupActivity>();
+    if (!open) return map;
+    for (const g of plan.groups) map.set(g.id, buildGroupActivity(groupTurns(plan, turns, g.id), nodes));
+    return map;
+  }, [open, plan, turns, nodes]);
 
-  // A click on a collapsed canvas group node opens its card here.
+  // An explicit locate/focus asks the manager to reveal this group's card.
   useEffect(() => {
     if (!focusRequest) return;
     const { groupId } = focusRequest;
@@ -331,12 +372,14 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
   const lastGroupId = plan.groups[plan.groups.length - 1]?.id;
 
   return createPortal((
-    <div className="fixed inset-0 z-[60] bg-ink/30 backdrop-blur-sm flex items-center justify-center p-6" onClick={close}>
-      <div className="relative bg-card rounded-2xl shadow-2xl border border-line w-[560px] max-h-[82vh] flex flex-col" onClick={(e) => e.stopPropagation()} data-turn-groups>
-        <div className="flex items-center gap-2 px-5 py-3 border-b border-line shrink-0">
+    <div
+      className="fixed right-3 top-16 bottom-3 z-30 w-[560px] max-w-[calc(100vw-24px)] bg-card rounded-2xl border border-line shadow-2xl overflow-hidden flex flex-col max-md:inset-0 max-md:z-[60] max-md:w-full max-md:max-w-none max-md:rounded-none max-md:border-0 max-md:pt-[var(--tdag-safe-top)] max-md:pb-[var(--tdag-safe-bottom)]"
+      data-turn-groups
+    >
+        <div className="flex items-center gap-2 px-5 py-3 border-b border-line shrink-0 max-md:gap-1.5 max-md:px-3">
           <Layers size={15} strokeWidth={1.75} className="text-accent" />
-          <span className="text-sm font-semibold text-ink">{t('tg.title')}</span>
-          <span className="text-2xs text-ink-faint">{plan.groups.length} {t('tg.groups')}</span>
+          <span className="whitespace-nowrap text-sm font-semibold text-ink">{t('tg.manager')}</span>
+          <span className="text-2xs text-ink-faint max-md:hidden">{plan.groups.length} {t('tg.groups')}</span>
           <div className="flex-1" />
           <select
             className="text-2xs text-ink-muted bg-surface border border-line rounded-lg px-1.5 py-1"
@@ -375,6 +418,9 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
             const forkCount = forkCountForTurns(links, members.map((m) => m.id));
             const summarizing = busy === g.id;
             const isCanvasExpanded = canvasExpandedIds.includes(g.id);
+            const activity = activityByGroup.get(g.id);
+            const activityById = new Map((activity?.turns ?? []).map((turn) => [turn.id, turn]));
+            const summaryText = card.summary || activity?.lastOutcome || '';
             return (
               <div key={g.id} className="border border-line rounded-xl bg-surface" data-group-card={g.id}>
                 <div
@@ -399,7 +445,7 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
                       <span className="text-sm font-medium text-ink truncate">{card.title}</span>
                       <span className="text-2xs text-ink-faint shrink-0">{card.rangeLabel}</span>
                     </div>
-                    {card.summary && <p className="text-2xs text-ink-muted mt-0.5 line-clamp-2">{card.summary}</p>}
+                    {summaryText && <p className="text-2xs text-ink-muted mt-0.5 line-clamp-2">{summaryText}</p>}
                     <div className="flex items-center gap-2 mt-1 text-2xs text-ink-faint">
                       <span>{t(`tg.status.${status}` as 'tg.status.completed')}</span>
                       {card.groupType === 'semantic' && <span className="text-accent">{t('tg.semantic')}</span>}
@@ -411,6 +457,17 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
                         <span className="text-accent inline-flex items-center gap-0.5" title={t('tg.forkBadge')} data-group-fork-badge={g.id}>
                           <GitBranch size={11} strokeWidth={1.75} />{forkCount}
                         </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-ink-faint" data-group-activity={g.id}>
+                      <span>{fmt(t('tg.activityTurns'), { n: activity?.turnCount ?? g.turnCount })}</span>
+                      <span>{fmt(t('tg.activityTools'), { n: activity?.toolCount ?? 0 })}</span>
+                      <span>{fmt(t('tg.activityFiles'), { n: activity?.fileCount ?? 0 })}</span>
+                      {(activity?.changedFileCount ?? 0) > 0 && (
+                        <span>{fmt(t('tg.activityChanged'), { n: activity?.changedFileCount ?? 0 })}</span>
+                      )}
+                      {(activity?.subagentCount ?? 0) > 0 && (
+                        <span>{fmt(t('tg.activitySubagents'), { n: activity?.subagentCount ?? 0 })}</span>
                       )}
                     </div>
                   </div>
@@ -443,11 +500,37 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
                   <div className="px-3 pb-2.5" data-group-body={g.id}>
                     <VirtualTurnList
                       turns={members}
+                      activityById={activityById}
                       forkCounts={forkCounts}
                       onOpen={(turn) => setDetailTurnId(turn.id)}
                       onFork={(turn) => void forkTurn(turn)}
                       forkingId={forkingId}
                     />
+                    {(activity?.subagents.length ?? 0) > 0 && (
+                      <div className="mt-2 rounded-lg border border-line/60 bg-wash/50 px-2.5 py-1.5" data-group-subagents={g.id}>
+                        <div className="text-2xs font-semibold text-ink-faint uppercase tracking-wide">{t('tg.subagents')}</div>
+                        <div className="mt-1 space-y-1">
+                          {activity!.subagents.map((subagent) => (
+                            <div key={subagent.id} className="min-w-0">
+                              <div className="flex items-center gap-1.5 text-2xs">
+                                <button
+                                  className="min-w-0 truncate text-left text-accent hover:underline"
+                                  onClick={() => onLocate(subagent.id)}
+                                  title={subagent.label}
+                                  data-group-subagent={subagent.id}
+                                >
+                                  {subagent.label}
+                                </button>
+                                <span className="shrink-0 text-ink-faint">{fmt(t('tg.subagentFromTurn'), { n: subagent.parentSeq })}</span>
+                              </div>
+                              {subagent.outcome && (
+                                <p className="mt-0.5 text-2xs text-ink-muted line-clamp-2">{subagent.outcome}</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     {detailTurnId && members.some((m) => m.id === detailTurnId) && detailNode && (
                       <TurnDetailDrawer node={detailNode} onClose={() => setDetailTurnId(null)} onLocate={onLocate} />
                     )}
@@ -466,7 +549,6 @@ export default function TurnGroupsPanel({ turnGroups, onLocate }: {
             onApply={applyCurrentProposal}
           />
         )}
-      </div>
     </div>
   ), document.body);
 }

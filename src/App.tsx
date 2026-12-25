@@ -316,6 +316,7 @@ function Canvas() {
   const condenseBuilding = condenseRunState.status === 'building';
   const isParadigm = useProjects((s) => s.projects.find((p) => p.id === s.activeId)?.kind === 'paradigm');
   const canvasExpandedTurnGroups = useUiStore((s) => s.canvasExpandedTurnGroups);
+  const turnGroupsOpen = useUiStore((s) => s.turnGroupsOpen);
   const groupedGraph = useMemo(
     () => (isParadigm
       ? identityTurnGraph(nodes, edges)
@@ -1819,7 +1820,7 @@ function Canvas() {
           is open it slides left instead of hiding underneath. */}
       {!isViewerMode && (
       <div
-        className={`absolute top-4 z-10 flex gap-1.5 items-center transition-[right] duration-200 max-md:fixed max-md:left-0 max-md:right-0 max-md:top-auto max-md:bottom-0 max-md:z-30 max-md:gap-1 max-md:px-2 max-md:pt-2 max-md:overflow-x-auto max-md:border-t max-md:border-line max-md:bg-card max-md:shadow-[0_-4px_18px_rgba(0,0,0,0.08)] ${isMobile && !hasNodes && !isParadigm ? 'max-md:hidden' : ''}`}
+        className={`absolute top-4 z-10 flex gap-1.5 items-center transition-[right] duration-200 max-md:fixed max-md:left-0 max-md:right-0 max-md:top-auto max-md:bottom-0 max-md:z-30 max-md:gap-0.5 max-md:px-0.5 max-md:pt-2 max-md:overflow-x-auto max-md:border-t max-md:border-line max-md:bg-card max-md:shadow-[0_-4px_18px_rgba(0,0,0,0.08)] ${isMobile && !hasNodes && !isParadigm ? 'max-md:hidden' : ''}`}
         style={isMobile ? undefined : { right: panelOpen ? livePanelWidth + PANEL_INSET + 12 : 16 }}
         data-top-toolbar
       >
@@ -1940,6 +1941,23 @@ function Canvas() {
             data-search-entry
           >
             <Search size={15} strokeWidth={1.75} />
+          </button>
+        )}
+        {hasNodes && !isParadigm && turnGroups.plan.groups.length > 0 && (
+          <button
+            onClick={() => useUiStore.getState().setTurnGroupsOpen(!turnGroupsOpen)}
+            className={`relative bg-card/90 backdrop-blur border rounded-lg w-8 h-8 flex items-center justify-center shadow-sm transition-colors ${
+              turnGroupsOpen ? 'border-accent/40 text-accent' : 'border-line text-ink-faint hover:bg-wash hover:text-accent'
+            }`}
+            title={t('tg.manager')}
+            aria-label={t('tg.manager')}
+            aria-pressed={turnGroupsOpen}
+            data-group-manager-entry
+          >
+            <Layers size={15} strokeWidth={1.75} />
+            <span className="pointer-events-none absolute -right-1 -top-1 min-w-[15px] h-[15px] rounded-full bg-accent px-1 text-center text-[9px] leading-[15px] text-white font-mono">
+              {turnGroups.plan.groups.length}
+            </span>
           </button>
         )}
         {!isMobile && <LangSwitch />}
@@ -2170,16 +2188,6 @@ function Canvas() {
                   ))}
                 </div>
               </div>
-              {hasNodes && (
-                <button
-                  onClick={() => { setMoreOpen(false); useUiStore.getState().setTurnGroupsOpen(true); }}
-                  className="w-full text-left px-3 py-2 text-xs text-ink hover:bg-wash transition-colors flex items-center gap-2.5"
-                  title={t('tg.title')}
-                  data-menu-turn-groups
-                >
-                  <Layers size={14} strokeWidth={1.75} className="text-ink-faint shrink-0" /> {t('toolbar.menuTurnGroups')}
-                </button>
-              )}
               <div className="border-t border-line/60 my-1" />
               <button
                 onClick={() => { setMoreOpen(false); useUiStore.getState().setMemoryManagerOpen(true); }}

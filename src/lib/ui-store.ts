@@ -313,7 +313,9 @@ export const useUiStore = create<UiState>((set, get) => ({
     localStorage.setItem(MCP_KEY, enabled ? 'on' : 'off');
     set({ mcpEnabled: enabled });
   },
-  setPanelOpen: (open) => set({ panelOpen: open }),
+  setPanelOpen: (open) => set(open
+    ? { panelOpen: true, turnGroupsOpen: false }
+    : { panelOpen: false }),
   setPanelWidth: (w) => set({ panelWidth: w }),
   roleLib: (() => {
     try {
@@ -377,10 +379,13 @@ export const useUiStore = create<UiState>((set, get) => ({
   timelineOverviewOpen: false,
   setTimelineOverviewOpen: (open) => set({ timelineOverviewOpen: open }),
   turnGroupsOpen: false,
-  setTurnGroupsOpen: (open) => set({ turnGroupsOpen: open }),
+  setTurnGroupsOpen: (open) => set(open
+    ? { turnGroupsOpen: true, panelOpen: false }
+    : { turnGroupsOpen: false }),
   turnGroupFocusRequest: null,
   focusTurnGroup: (groupId) => set((s) => ({
     turnGroupsOpen: true,
+    panelOpen: false,
     turnGroupFocusRequest: { groupId, nonce: (s.turnGroupFocusRequest?.nonce ?? 0) + 1 },
   })),
   canvasExpandedTurnGroups: [],

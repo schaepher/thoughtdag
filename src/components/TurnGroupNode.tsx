@@ -1,19 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { ChevronRight, Layers } from 'lucide-react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
-import { useT } from '../i18n';
+import { fmt, useT } from '../i18n';
 import { useUiStore } from '../lib/ui-store';
 import { useZoomTier } from '../lib/use-map-mode';
 
-// A single click must wait out a possible second click: the panel it opens
-// can cover the node, and a double-click has to still reach this node to
-// unfold the group in place.
-const GROUP_INFO_CLICK_DELAY_MS = 250;
-
 // A non-last turn group on the canvas: one compact node standing in for all
-// of its turn nodes. Clicking opens the group in the Turn Groups panel;
-// double-clicking unfolds its real turn nodes on the canvas.
+// of its turn nodes. Clicking immediately unfolds its real turn nodes on the
+// canvas; the group manager is a separate, explicit place to read its details.
 export default function TurnGroupNode({ id, data }: NodeProps<ThoughtNodeType>) {
   const t = useT();
   const tier = useZoomTier();
@@ -21,20 +16,13 @@ export default function TurnGroupNode({ id, data }: NodeProps<ThoughtNodeType>) 
   const zoomedOut = tier !== 'work';
   const updateNodeInternals = useUpdateNodeInternals();
   const group = data.turnGroup;
-  const clickTimer = useRef<number | null>(null);
 
   useEffect(() => { updateNodeInternals(id); }, [glyphTier, id, updateNodeInternals]);
-  useEffect(() => () => {
-    if (clickTimer.current !== null) window.clearTimeout(clickTimer.current);
-  }, []);
 
   if (!group) return null;
 
-  const cancelPendingOpen = () => {
-    if (clickTimer.current !== null) {
-      window.clearTimeout(clickTimer.current);
-      clickTimer.current = null;
-    }
+  const unfold = () => {
+    useUiStore.getState().toggleTurnGroupOnCanvas(group.groupId);
   };
   const body = group.summary || group.preview;
 
@@ -50,24 +38,13 @@ export default function TurnGroupNode({ id, data }: NodeProps<ThoughtNodeType>) 
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        cancelPendingOpen();
-        clickTimer.current = window.setTimeout(() => {
-          clickTimer.current = null;
-          useUiStore.getState().focusTurnGroup(group.groupId);
-        }, GROUP_INFO_CLICK_DELAY_MS);
-      }}
-      onDoubleClick={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        cancelPendingOpen();
-        useUiStore.getState().toggleTurnGroupOnCanvas(group.groupId);
+        unfold();
       }}
       onKeyDown={(e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         e.preventDefault();
         e.stopPropagation();
-        cancelPendingOpen();
-        useUiStore.getState().focusTurnGroup(group.groupId);
+        unfold();
       }}
       data-turn-group-node={group.groupId}
     >
@@ -122,6 +99,14 @@ export default function TurnGroupNode({ id, data }: NodeProps<ThoughtNodeType>) 
 
           <div className="mt-1 flex items-center gap-2 text-2xs text-ink-faint">
             <span>{t(`tg.status.${group.status}` as 'tg.status.completed')}</span>
+            {group.activity && (
+              <span className="ml-auto flex items-center gap-2" data-turn-group-activity={group.groupId}>
+                <span>{fmt(t('tg.activityTurns'), { n: group.turnCount })}</span>
+                <span>{fmt(t('tg.activityTools'), { n: group.activity.toolCount })}</span>
+                <span>{fmt(t('tg.activityChanged'), { n: group.activity.changedFileCount })}</span>
+                <span>{fmt(t('tg.activitySubagents'), { n: group.activity.subagentCount })}</span>
+              </span>
+            )}
           </div>
         </>
       )}

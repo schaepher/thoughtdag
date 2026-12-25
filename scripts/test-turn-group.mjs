@@ -55,6 +55,7 @@ const {
   collectCanvasTurns, groupingSessionId,
   collapseTurnGroups, TURN_GROUP_NODE_PREFIX,
   straightenLastGroup,
+  buildGroupActivity, groupActivityStats,
 } = m;
 
 let pass = 0, fail = 0;
@@ -329,12 +330,80 @@ check('group size clamps to 1..100', clampGroupSize(0) === 1 && clampGroupSize(1
   check('canvas: a subagent branch hangs off the group node that replaced its parent',
     subs.every((s) => graph.edges.some((e) => e.id === `sbranch${s.id.slice(3)}`
       && e.source === groupNodeId && e.target === s.id)));
+  check('canvas: a group node carries the group activity counts',
+    graph.groupNodes.get(groupNodeId)?.data.turnGroup?.activity?.subagentCount === 3,
+    JSON.stringify(graph.groupNodes.get(groupNodeId)?.data.turnGroup?.activity));
   const expanded = collapseTurnGroups(nodes, edges, plan, turns, new Set([plan.groups[0].id]));
   check('canvas: expanding a group returns its branch edges to the real parent turn',
     expanded.nodes.length === 28 && expanded.hiddenTurnIds.size === 0 && expanded.groupNodes.size === 0
     && subs.every((s) => expanded.edges.some((e) => e.id === `sbranch${s.id.slice(3)}`
       && e.source === 'sb1' && e.target === s.id)),
     `nodes=${expanded.nodes.length} hidden=${expanded.hiddenTurnIds.size}`);
+}
+
+// ── group activity: what the group's turns did, from lightweight data only ──
+{
+  const base = (id, data = {}) => ({
+    id, type: 'thought', position: { x: 0, y: 0 },
+    data: {
+      question: '', response: '', responses: [], responseIndex: 0,
+      isLoading: false, isCollapsed: true, isEditing: false, isEditingResponse: false,
+      tokenCount: 0, highlights: [], highlightMode: 'tag', attachments: [],
+      excludedAttachmentIds: [], includedAttachmentIds: [], roleMode: 'inherit',
+      isRoot: false, isBranch: false,
+      importSource: { runner: 'dsh', sessionId: 'session-activity', itemIds: [] },
+      ...data,
+    },
+  });
+  const turn1 = base('act1', {
+    question: 'Audit files', response: 'First line.\n\nFound two issues.', responseIndex: 0,
+    summaries: ['Found two issues'], toolDetailsDeferred: true,
+    toolSummary: [
+      { name: 'read', count: 2, op: 'read', paths: ['/a.js', '/read.js'] },
+      { name: 'edit', count: 1, op: 'edit', paths: ['/b.js'] },
+    ],
+    importSource: { runner: 'dsh', sessionId: 'session-activity', itemIds: ['u1'] },
+  });
+  const turn2 = base('act2', {
+    question: 'Fix them', response: 'Fixed both.', responseIndex: 0,
+    toolDetailsDeferred: true,
+    toolSummary: [
+      { name: 'write', count: 1, op: 'write', paths: ['/b.js'] },
+      { name: 'edit', count: 1, op: 'edit', paths: ['/a.js'] },
+    ],
+    importSource: { runner: 'dsh', sessionId: 'session-activity', itemIds: ['u2'] },
+  });
+  const sub = base('actsub', {
+    question: '[scout] Check deps', response: 'Dependencies are clean.', responseIndex: 0,
+    summaries: ['Dependencies are clean.'],
+    toolSummary: [{ name: 'write', count: 1, op: 'write', paths: ['/c.js'] }],
+    importSource: {
+      runner: 'dsh', sessionId: 'session-activity', itemIds: ['call-1', 'child-1'],
+      subagent: { agent: 'scout', of: 'u1' },
+    },
+  });
+  const allNodes = [turn1, turn2, sub];
+  const refs = collectCanvasTurns(allNodes, { sessionId: 'session-activity' });
+  const activity = buildGroupActivity(refs, allNodes);
+  check('activity: a subagent branch is not a turn', refs.length === 2 && refs.every((t) => t.id !== 'actsub'));
+  check('activity: per-turn question and outcome are visible',
+    activity.turns.length === 2 && activity.turns[0].question === 'Audit files'
+    && activity.turns[0].outcome === 'Found two issues' && activity.turns[1].outcome === 'Fixed both.',
+    JSON.stringify(activity.turns.map((t) => [t.question, t.outcome])));
+  check('activity: tools and files come from lightweight tool summaries',
+    activity.toolCount === 5 && activity.fileCount === 3 && activity.changedFileCount === 2,
+    JSON.stringify({ tools: activity.toolCount, files: activity.fileCount, changed: activity.changedFileCount }));
+  check('activity: subagents attach to their launch turn and keep their report',
+    activity.subagentCount === 1 && activity.subagents.length === 1
+    && activity.subagents[0].agent === 'scout' && activity.subagents[0].parentTurnId === 'act1'
+    && activity.subagents[0].parentSeq === 1 && activity.subagents[0].outcome === 'Dependencies are clean.',
+    JSON.stringify(activity.subagents));
+  check('activity: the latest outcome is the local fallback summary',
+    activity.lastOutcome === 'Fixed both.', activity.lastOutcome);
+  const stats = groupActivityStats(refs, allNodes);
+  check('activity: stats-only counts match the full activity',
+    stats.toolCount === activity.toolCount && stats.fileCount === activity.fileCount
+    && stats.changedFileCount === activity.changedFileCount && stats.subagentCount === activity.subagentCount);
 }
 
 // ── last group layout: a fold-split tail is one top-to-bottom chain ──

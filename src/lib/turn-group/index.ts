@@ -5,5 +5,6 @@ export * from './types';
 export * from './fixed';
 export * from './projection';
 export * from './collapse';
+export * from './activity';
 export * from './fork';
 export * from './native-fork';

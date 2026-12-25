@@ -1,6 +1,7 @@
 import type { ThoughtData, ThoughtEdge, ThoughtNode } from '../../types';
 import { LAYOUT_V_GAP } from '../constants';
 import { groupStatus, toGroupCard } from './projection';
+import { groupActivityStats } from './activity';
 import type { GroupPlan, TurnGroup, TurnRef } from './types';
 
 // The canvas projection of a grouping plan: every group except the last is
@@ -36,7 +37,7 @@ export function identityTurnGraph(nodes: ThoughtNode[], edges: ThoughtEdge[]): C
   };
 }
 
-function groupNodeData(g: TurnGroup, turns: TurnRef[], members: TurnRef[]): ThoughtData {
+function groupNodeData(g: TurnGroup, turns: TurnRef[], members: TurnRef[], nodes: ThoughtNode[]): ThoughtData {
   const card = toGroupCard(g);
   return {
     question: '',
@@ -67,6 +68,7 @@ function groupNodeData(g: TurnGroup, turns: TurnRef[], members: TurnRef[]): Thou
       preview: members[0]?.summary ?? '',
       status: groupStatus(g, turns),
       groupType: g.groupType,
+      activity: groupActivityStats(members, nodes),
     },
   };
 }
@@ -105,7 +107,7 @@ export function collapseTurnGroups(
       position: { ...anchor.position },
       width: TURN_GROUP_NODE_WIDTH,
       height: TURN_GROUP_NODE_HEIGHT,
-      data: groupNodeData(g, turns, members),
+      data: groupNodeData(g, turns, members, nodes),
       draggable: false,
       selectable: false,
       connectable: false,

@@ -95,6 +95,16 @@ export interface GroupCard {
   updatedAt: string;
 }
 
+/** Lightweight action counts for a group, computed from its turns without loading tool traffic. */
+export interface GroupActivityStats {
+  toolCount: number;
+  /** unique files the group's turns read, edited or wrote */
+  fileCount: number;
+  /** unique files the group's turns edited or wrote */
+  changedFileCount: number;
+  subagentCount: number;
+}
+
 /** Display-only summary of a non-last group that the canvas shows as one node. */
 export interface TurnGroupNodeData {
   groupId: string;
@@ -108,6 +118,8 @@ export interface TurnGroupNodeData {
   preview: string;
   status: 'running' | 'failed' | 'completed';
   groupType: GroupType;
+  /** what the group's turns did, from their lightweight summaries */
+  activity?: GroupActivityStats;
 }
 
 /** List DTO for one turn row (L1): no Items, no full body. */
