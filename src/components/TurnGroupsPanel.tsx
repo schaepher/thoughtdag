@@ -6,16 +6,15 @@ import { useUiStore, toast } from '../lib/ui-store';
 import { useT, fmt } from '../i18n';
 import { Markdown } from './Markdown';
 import type { ThoughtNode } from '../types';
-import { collectCanvasTurns, groupingSessionId, toGroupCard, toTurnOutline, groupTurns, groupStatus } from '../lib/turn-group/projection';
-import { appendTurn, clonePlan, emptyPlan, validatePlan, previewRegroup, applyProposal } from '../lib/turn-group/fixed';
+import { toGroupCard, toTurnOutline, groupTurns, groupStatus } from '../lib/turn-group/projection';
+import { validatePlan, previewRegroup, applyProposal } from '../lib/turn-group/fixed';
 import type { TurnRef, TurnGroup, ForkLink, RegroupProposal, GroupPlan } from '../lib/turn-group/types';
 import { GROUP_SIZE_PRESETS } from '../lib/turn-group/types';
 import { forkCountForTurns, forkFromTurn, checkForkable } from '../lib/turn-group/fork';
 import { makeNativeFork } from '../lib/turn-group/native-fork';
 import { requestSemanticBoundaries, proposalFromBoundaries, describeProposal } from '../lib/turn-group/semantic';
 import { generateGroupSummary, applySummary, withSummaryState, mayOverwriteSummary } from '../lib/turn-group/summary';
-import { loadMeta, saveMeta, type TurnGroupMeta } from '../lib/turn-group/store';
-import { useProjects } from '../store/projects';
+import type { TurnGroupsRuntime } from '../lib/turn-group/use-turn-groups';
 
 // Turn Groups panel — the L0/L1/L2 progressive presentation (design §3.1).
 //
@@ -184,53 +183,24 @@ function ProposalPreview({ plan, proposal, onCancel, onApply }: {
   );
 }
 
-export default function TurnGroupsPanel({ onLocate }: { onLocate: (nodeId: string) => void }) {
+export default function TurnGroupsPanel({ turnGroups, onLocate }: {
+  turnGroups: TurnGroupsRuntime;
+  onLocate: (nodeId: string) => void;
+}) {
   const open = useUiStore((s) => s.turnGroupsOpen);
   const setOpen = useUiStore((s) => s.setTurnGroupsOpen);
+  const focusRequest = useUiStore((s) => s.turnGroupFocusRequest);
   const nodes = useStore((s) => s.nodes);
   const t = useT();
+  const { turns, meta, plan, commitPlan, updateMeta } = turnGroups;
 
-  const activeProjectId = useProjects((s) => s.activeId) ?? '';
-  const sourceSession = useProjects((s) => s.projects.find((p) => p.id === s.activeId)?.sourceSession);
-  const [meta, setMeta] = useState<TurnGroupMeta | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [detailTurnId, setDetailTurnId] = useState<string | null>(null);
   const [proposal, setProposal] = useState<RegroupProposal | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // 'semantic' | groupId being summarized
   const [forkingId, setForkingId] = useState<string | null>(null);
 
-  const sessionId = groupingSessionId(sourceSession);
   const links = useMemo<ForkLink[]>(() => meta?.forkLinks ?? [], [meta]);
-
-  // Load the persisted plans/ForkLinks for the active canvas project.
-  useEffect(() => {
-    let alive = true;
-    void loadMeta(activeProjectId).then((m) => { if (alive) setMeta(m); });
-    return () => { alive = false; };
-  }, [activeProjectId]);
-
-  const turns = useMemo(() => collectCanvasTurns(nodes, sourceSession), [nodes, sourceSession]);
-
-  // Keep the plan synced with appended turns (only the OPEN tail changes).
-  const plan = useMemo(() => {
-    if (!meta) return emptyPlan(sessionId);
-    const p = clonePlan(meta.plans[sessionId] ?? emptyPlan(sessionId));
-    let changed = false;
-    for (const turn of turns) {
-      if (p.groups.some((g) => turn.seq >= g.startSeq && turn.seq <= g.endSeq)) continue;
-      if (appendTurn(p, turn)) changed = true;
-    }
-    return changed ? { ...p, revision: p.revision + 1 } : p;
-  }, [meta, sessionId, turns]);
-
-  // Persist the plan whenever membership actually changed.
-  useEffect(() => {
-    if (!meta) return;
-    const stored = meta.plans[sessionId];
-    if (stored && stored.revision === plan.revision && stored.groups.length === plan.groups.length
-      && stored.groups.every((g, i) => g.id === plan.groups[i].id && g.endSeq === plan.groups[i].endSeq)) return;
-    void saveMeta(activeProjectId, { ...meta, plans: { ...meta.plans, [sessionId]: plan } });
-  }, [meta, plan, sessionId, activeProjectId]);
 
   const forkCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -238,15 +208,25 @@ export default function TurnGroupsPanel({ onLocate }: { onLocate: (nodeId: strin
     return m;
   }, [links]);
 
+  // A click on a collapsed canvas group node opens its card here.
+  useEffect(() => {
+    if (!focusRequest) return;
+    const { groupId } = focusRequest;
+    setExpanded((prev) => {
+      if (prev.has(groupId)) return prev;
+      const next = new Set(prev);
+      next.add(groupId);
+      return next;
+    });
+    const frame = requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-group-card="${CSS.escape(groupId)}"]`);
+      el?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest]);
+
   if (!open) return null;
   const close = () => setOpen(false);
-
-  const commitPlan = (nextPlan: GroupPlan) => {
-    if (!meta) return;
-    const next: TurnGroupMeta = { ...meta, plans: { ...meta.plans, [sessionId]: nextPlan } };
-    setMeta(next);
-    void saveMeta(activeProjectId, next);
-  };
 
   const toggleGroup = (g: TurnGroup) => {
     setExpanded((prev) => {
@@ -303,14 +283,12 @@ export default function TurnGroupsPanel({ onLocate }: { onLocate: (nodeId: strin
       return;
     }
     setBusy(g.id);
-    commitPlan({ ...plan, groups: plan.groups.map((x) => (x.id === g.id ? withSummaryState(x, 'pending') : x)) });
+    commitPlan((cur) => ({ ...cur, groups: cur.groups.map((x) => (x.id === g.id ? withSummaryState(x, 'pending') : x)) }));
     try {
       const r = await generateGroupSummary(g, members);
-      const latest = (meta?.plans[sessionId] ?? plan);
-      commitPlan({ ...latest, groups: latest.groups.map((x) => (x.id === g.id ? applySummary(x, r) : x)) });
+      commitPlan((cur) => ({ ...cur, groups: cur.groups.map((x) => (x.id === g.id ? applySummary(x, r) : x)) }));
     } catch (e) {
-      const latest = (meta?.plans[sessionId] ?? plan);
-      commitPlan({ ...latest, groups: latest.groups.map((x) => (x.id === g.id ? withSummaryState(x, 'failed') : x)) });
+      commitPlan((cur) => ({ ...cur, groups: cur.groups.map((x) => (x.id === g.id ? withSummaryState(x, 'failed') : x)) }));
       toast('error', e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
@@ -330,11 +308,13 @@ export default function TurnGroupsPanel({ onLocate }: { onLocate: (nodeId: strin
       {
         turns, nodes, links: meta.forkLinks,
         record: (link) => {
-          const i = meta.forkLinks.findIndex((x) => x.idempotencyKey === link.idempotencyKey);
-          const nextLinks = i >= 0 ? meta.forkLinks.map((x) => (x.idempotencyKey === link.idempotencyKey ? link : x)) : [...meta.forkLinks, link];
-          const next: TurnGroupMeta = { ...meta, forkLinks: nextLinks };
-          setMeta(next);
-          void saveMeta(activeProjectId, next);
+          updateMeta((cur) => {
+            const i = cur.forkLinks.findIndex((x) => x.idempotencyKey === link.idempotencyKey);
+            const nextLinks = i >= 0
+              ? cur.forkLinks.map((x) => (x.idempotencyKey === link.idempotencyKey ? link : x))
+              : [...cur.forkLinks, link];
+            return { ...cur, forkLinks: nextLinks };
+          });
         },
         nativeFork: makeNativeFork(),
       },

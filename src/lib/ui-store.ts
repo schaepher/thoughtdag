@@ -167,6 +167,9 @@ interface UiState {
   /** Turn Group panel: the session's groups (L0/L1/L2 progressive view). */
   turnGroupsOpen: boolean;
   setTurnGroupsOpen: (open: boolean) => void;
+  /** A canvas group-node click asks the panel to open and expand this group. */
+  turnGroupFocusRequest: { groupId: string; nonce: number } | null;
+  focusTurnGroup: (groupId: string) => void;
   setMemoryManagerOpen: (open: boolean) => void;
   /** Browser-side API key dialog (the .env-free path in). */
   apiKeyModalOpen: boolean;
@@ -372,6 +375,11 @@ export const useUiStore = create<UiState>((set, get) => ({
   setTimelineOverviewOpen: (open) => set({ timelineOverviewOpen: open }),
   turnGroupsOpen: false,
   setTurnGroupsOpen: (open) => set({ turnGroupsOpen: open }),
+  turnGroupFocusRequest: null,
+  focusTurnGroup: (groupId) => set((s) => ({
+    turnGroupsOpen: true,
+    turnGroupFocusRequest: { groupId, nonce: (s.turnGroupFocusRequest?.nonce ?? 0) + 1 },
+  })),
   setMemoryManagerOpen: (open) => set({ memoryManagerOpen: open }),
   releaseNotesOpen: false,
   setReleaseNotesOpen: (open) => set({ releaseNotesOpen: open }),

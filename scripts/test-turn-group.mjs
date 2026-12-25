@@ -53,6 +53,7 @@ const {
   toGroupCard, toTurnOutline, checkForkable, forkFromTurn, forkCountForTurns,
   makeNativeFork, nativeAnchorOf, displaySeqBaseForFork,
   collectCanvasTurns, groupingSessionId,
+  collapseTurnGroups, TURN_GROUP_NODE_PREFIX,
 } = m;
 
 let pass = 0, fail = 0;
@@ -184,6 +185,63 @@ check('group size clamps to 1..100', clampGroupSize(0) === 1 && clampGroupSize(1
     plan.groups.length === 6 && plan.groups[5].endSeq === 112 && plan.groups[5].state === 'open');
   check('mirror plan invariants hold', validatePlan(plan, turns).length === 0,
     validatePlan(plan, turns).join('; '));
+}
+
+// ── canvas projection: all but the last group become group nodes ──
+{
+  const makeNode = (i) => ({
+    id: `t${i}`, type: 'thought', position: { x: i * 10, y: i * 20 },
+    data: {
+      question: `q${i}`, response: `r${i}`, responses: [`r${i}`], responseIndex: 0,
+      isLoading: false, isCollapsed: false, isEditing: false, isEditingResponse: false,
+      tokenCount: 0, highlights: [], highlightMode: 'tag',
+      attachments: [], excludedAttachmentIds: [], includedAttachmentIds: [],
+      roleMode: 'inherit', isRoot: i === 1, isBranch: false,
+      importSource: { runner: 'dsh', sessionId: 'session-mirror', itemIds: [] },
+    },
+  });
+  const nodes = Array.from({ length: 112 }, (_, i) => makeNode(i + 1));
+  const edges = Array.from({ length: 111 }, (_, i) => ({ id: `e${i + 1}`, source: `t${i + 1}`, target: `t${i + 2}` }));
+  const sourceSession = { sessionId: 'session-mirror' };
+  const turns = collectCanvasTurns(nodes, sourceSession);
+  const plan = emptyPlan('session-mirror', 20);
+  for (const turn of turns) appendTurn(plan, turn);
+  const graph = collapseTurnGroups(nodes, edges, plan, turns);
+  const groupIds = plan.groups.slice(0, -1).map((g) => `${TURN_GROUP_NODE_PREFIX}${g.id}`);
+
+  check('canvas: 112 turns collapse into 5 group nodes + the last 12 turns',
+    graph.nodes.length === 17 && graph.hiddenTurnIds.size === 100 && graph.groupNodes.size === 5,
+    `nodes=${graph.nodes.length} hidden=${graph.hiddenTurnIds.size} groups=${graph.groupNodes.size}`);
+  check('canvas: every non-last group has a synthetic node with range data',
+    groupIds.every((id) => {
+      const g = graph.groupNodes.get(id)?.data.turnGroup;
+      return !!g && g.startSeq <= g.endSeq && g.turnCount > 0;
+    }));
+  check('canvas: group nodes are display-only (not selectable, draggable or connectable)',
+    [...graph.groupNodes.values()].every((n) => n.selectable === false && n.draggable === false
+      && n.connectable === false && n.deletable === false));
+  check('canvas: a group node takes the position of its last turn',
+    graph.groupNodes.get(groupIds[0])?.position.x === 200 && graph.groupNodes.get(groupIds[0])?.position.y === 400);
+  check('canvas: the last group remains as individual turn nodes',
+    graph.nodes.filter((n) => n.data.turnGroup).length === 5
+    && nodes.slice(100).every((n) => graph.nodes.some((m) => m.id === n.id)));
+  check('canvas: edges inside a collapsed group disappear',
+    !graph.edges.some((e) => e.id === 'e1') && !graph.edges.some((e) => e.id === 'e19'));
+  check('canvas: chain boundaries rewire to group nodes',
+    graph.edges.some((e) => e.id === 'e20' && e.source === groupIds[0] && e.target === groupIds[1])
+    && graph.edges.some((e) => e.id === 'e100' && e.source === groupIds[4] && e.target === 't101')
+    && graph.edges.length === 16,
+    `edges=${graph.edges.length}`);
+  check('canvas: one group stays fully expanded',
+    (() => {
+      const oneNodes = nodes.slice(0, 20);
+      const oneEdges = edges.slice(0, 19);
+      const oneTurns = turns.slice(0, 20);
+      const one = emptyPlan('session-mirror', 20);
+      for (const turn of oneTurns) appendTurn(one, turn);
+      const r = collapseTurnGroups(oneNodes, oneEdges, one, oneTurns);
+      return r.nodes.length === 20 && r.edges.length === 19 && r.groupNodes.size === 0;
+    })());
 }
 
 // ── AC-08/09 fork eligibility + idempotency ──

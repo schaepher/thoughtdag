@@ -95,6 +95,21 @@ export interface GroupCard {
   updatedAt: string;
 }
 
+/** Display-only summary of a non-last group that the canvas shows as one node. */
+export interface TurnGroupNodeData {
+  groupId: string;
+  startSeq: number;
+  endSeq: number;
+  turnCount: number;
+  title: string;
+  rangeLabel: string;
+  summary: string;
+  /** The first turn's one-line summary, shown while no generated summary exists. */
+  preview: string;
+  status: 'running' | 'failed' | 'completed';
+  groupType: GroupType;
+}
+
 /** List DTO for one turn row (L1): no Items, no full body. */
 export interface TurnOutline {
   id: string;

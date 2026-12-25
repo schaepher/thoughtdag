@@ -1,5 +1,6 @@
 import type { Node, Edge } from '@xyflow/react';
 import type { ThinkingChoice } from './lib/thinking';
+import type { TurnGroupNodeData } from './lib/turn-group/types';
 
 export interface Attachment {
   id: string;
@@ -449,6 +450,9 @@ export interface ThoughtData extends Record<string, unknown> {
       never persisted. target = the focused node, ctx = feeds its context,
       down = one structural step downstream (not in context). */
   focusRole?: 'target' | 'ctx' | 'down';
+  /** Display-only marker: this synthetic node stands in for a collapsed
+      group of turns. Never present on a stored canvas node. */
+  turnGroup?: TurnGroupNodeData;
 }
 
 export type ThoughtNode = Node<ThoughtData, 'thought'>;

@@ -19,6 +19,7 @@ import 'highlight.js/styles/github.css';
 import { ArrowRight, BookOpen, Bot, Brain, CircleHelp, Download, Drama, Eye, FileText, FolderSync, Frame, GitBranch, Hand, Highlighter, History as HistoryIcon, ImageDown, KeyRound, Layers, LayoutGrid, ListRestart, Loader2, MessageCircleQuestion, Minimize2, MoreHorizontal, Paperclip, Redo2, Rewind, Scissors, Search, Share2, SquareTerminal, Star, Stethoscope, StickyNote, Trash2, Undo2, Workflow, X } from 'lucide-react';
 import './index.css';
 import ThoughtNode from './components/ThoughtNode';
+import TurnGroupNode from './components/TurnGroupNode';
 import ParadigmNode from './components/ParadigmNode';
 import { useAppearance, edgePalette, LEGACY_EDGE_HEX } from './lib/appearance';
 import ContentNode from './components/ContentNode';
@@ -97,6 +98,8 @@ import { useZoomTier } from './lib/use-map-mode';
 import { TimelineBar } from './components/ui/TimelineBar';
 import TimelineOverviewModal from './components/ui/TimelineOverviewModal';
 import TurnGroupsPanel from './components/TurnGroupsPanel';
+import { useTurnGroups } from './lib/turn-group/use-turn-groups';
+import { collapseTurnGroups, identityTurnGraph, isTurnGroupNodeId } from './lib/turn-group/collapse';
 import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
 import { phoneNodeZoom, useIsMobile } from './lib/use-mobile';
 
@@ -107,6 +110,7 @@ import { phoneNodeZoom, useIsMobile } from './lib/use-mobile';
 // on each React Flow store tick is the difference between smooth and stuck
 const NodeDispatch = memo(function NodeDispatch(props: Parameters<typeof ThoughtNode>[0]) {
   const isParadigm = useProjects((s) => s.projects.find((p) => p.id === s.activeId)?.kind === 'paradigm');
+  if (props.data?.turnGroup) return <TurnGroupNode {...props} />;
   if (props.data?.stepKind === 'frame') return <FrameNode {...props} />;
   if (isContentKind(props.data?.stepKind)) return <ContentNode {...props} />;
   return isParadigm ? <ParadigmNode {...props} /> : <ThoughtNode {...props} />;
@@ -218,6 +222,7 @@ export default function App() {
 
 function Canvas() {
   const { nodes, edges, setNodes, setEdges, addQuestion, undo, redo, addCrossLink, setSelectedNodeId, setSelectedNodeIds, history, historyIndex, relayout } = useStore();
+  const turnGroups = useTurnGroups();
   const undoable = undoState({ nodes, edges, history, historyIndex });
   const t = useT();
   const isMobile = useIsMobile();
@@ -310,7 +315,28 @@ function Canvas() {
   const condenseRunState = useUiStore((s) => s.condenseRun);
   const condenseBuilding = condenseRunState.status === 'building';
   const isParadigm = useProjects((s) => s.projects.find((p) => p.id === s.activeId)?.kind === 'paradigm');
-
+  const groupedGraph = useMemo(
+    () => (isParadigm ? identityTurnGraph(nodes, edges) : collapseTurnGroups(nodes, edges, turnGroups.plan, turnGroups.turns)),
+    [isParadigm, nodes, edges, turnGroups.plan, turnGroups.turns],
+  );
+  const locateNode = useCallback((nodeId: string) => {
+    // A turn inside a collapsed group is not on the canvas: locate its
+    // group node instead and bring that group up in the panel.
+    const groupNodeId = groupedGraph.turnToGroupNode.get(nodeId);
+    const groupNode = groupNodeId ? groupedGraph.groupNodes.get(groupNodeId) : undefined;
+    if (groupNode) {
+      const groupId = groupedGraph.groupIdByNodeId.get(groupNode.id);
+      if (groupId) useUiStore.getState().focusTurnGroup(groupId);
+      useStore.getState().setSelectedNodeId(null);
+      centerNode(groupNode, { zoom: 1 });
+      return;
+    }
+    const n = useStore.getState().nodes.find((x) => x.id === nodeId);
+    if (n) {
+      useStore.getState().setSelectedNodeId(nodeId);
+      centerNode(n, { zoom: 1 });
+    }
+  }, [groupedGraph, centerNode]);
   // No configured model: do NOT ambush the first open with the key dialog —
   // the example canvas needs no key and must be the first thing a newcomer
   // sees. The dialog is summoned where it has context instead: the toolbar
@@ -621,7 +647,9 @@ function Canvas() {
   const onNodesChange: OnNodesChange = useCallback(
     (changes) => {
       const current = useStore.getState().nodes;
-      setNodes(applyNodeChanges(changes, current) as typeof current);
+      const visibleChanges = changes.filter((c) => !('id' in c) || !isTurnGroupNodeId(c.id));
+      if (visibleChanges.length === 0) return;
+      setNodes(applyNodeChanges(visibleChanges, current) as typeof current);
     },
     [setNodes]
   );
@@ -677,6 +705,7 @@ function Canvas() {
   const [edgeMenu, setEdgeMenu] = useState<{ x: number; y: number; edgeId: string } | null>(null);
   const [nodeMenu, setNodeMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
   const onNodeContextMenu = useCallback((e: React.MouseEvent, node: { id: string }) => {
+    if (isTurnGroupNodeId(node.id)) return;
     if (isViewerMode) return; // read-only: keep the browser menu
     // Right-click on selected TEXT keeps the native menu (copy must work)
     if (window.getSelection()?.toString()) return;
@@ -772,6 +801,13 @@ function Canvas() {
 
   const selectedNodeId = useStore((s) => s.selectedNodeId);
   const selectedNodeIds = useStore((s) => s.selectedNodeIds);
+  // Any other path that still points at a collapsed turn lands on its group
+  // instead. Hidden turns are only reachable through the Turn Groups panel.
+  useEffect(() => {
+    if (!selectedNodeId) return;
+    if (!groupedGraph.turnToGroupNode.has(selectedNodeId)) return;
+    locateNode(selectedNodeId);
+  }, [selectedNodeId, groupedGraph, locateNode]);
   // Content nodes and frames are edited in place on the canvas — no panel.
   // The panel is a MODE: double-click opens it, its X closes it; while on,
   // it follows the selection. Single clicks only select (no side effects).
@@ -834,9 +870,13 @@ function Canvas() {
           const nextId = resolveDagArrowNav(selectedNodeId, e.key as DagArrowDirection, ns, es);
           if (nextId) {
             e.preventDefault();
-            setSelectedNodeId(nextId);
-            const target2 = ns.find((n) => n.id === nextId);
-            if (target2) centerNode(target2, { zoom: 1, duration: 300 });
+            if (groupedGraph.turnToGroupNode.has(nextId)) {
+              locateNode(nextId);
+            } else {
+              setSelectedNodeId(nextId);
+              const target2 = ns.find((n) => n.id === nextId);
+              if (target2) centerNode(target2, { zoom: 1, duration: 300 });
+            }
           }
           return;
         }
@@ -893,7 +933,7 @@ function Canvas() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo, selectedNodeId, selectedNodeIds, setSelectedNodeId, setSelectedNodeIds, batchDelete, edges, deleteEdges, isParadigm, centerNode, nodeMenu, edgeMenu]);
+  }, [undo, redo, selectedNodeId, selectedNodeIds, setSelectedNodeId, setSelectedNodeIds, batchDelete, edges, deleteEdges, isParadigm, centerNode, nodeMenu, edgeMenu, groupedGraph, locateNode]);
 
   const handleSubmit = () => {
     if (!inputValue.trim()) return;
@@ -923,7 +963,7 @@ function Canvas() {
   };
 
   const onSelectionChange = useCallback(({ nodes: selectedNodes }: { nodes: { id: string }[] }) => {
-    const ids = selectedNodes.map((n) => n.id);
+    const ids = selectedNodes.map((n) => n.id).filter((id) => !isTurnGroupNodeId(id));
     if (ids.length > 1) {
       setSelectedNodeIds(ids);
     } else if (ids.length === 1) {
@@ -968,6 +1008,15 @@ function Canvas() {
   // material stays — it's part of the reasoning record). A filter over the
   // render, not a layer system: the semantic layering already lives in edges.
   const searchHitIds = useUiStore((s2) => s2.searchHitIds);
+  const groupedSearchHitIds = useMemo(() => {
+    if (searchHitIds === null) return null;
+    const hits = new Set(searchHitIds);
+    for (const id of searchHitIds) {
+      const groupNodeId = groupedGraph.turnToGroupNode.get(id);
+      if (groupNodeId) hits.add(groupNodeId);
+    }
+    return hits;
+  }, [searchHitIds, groupedGraph.turnToGroupNode]);
   // Context Focus: single-selection lights up what the node actually
   // receives (mainline + materials + reference sources, via the same
   // partitionContext the prompt builder uses) and dims the rest. Read-only.
@@ -995,7 +1044,7 @@ function Canvas() {
     // Smaller frames represent more specific regions, so render them above
     // larger frames while keeping every frame below ordinary canvas nodes.
     // Equal-sized overlaps keep their existing array order.
-    const stackedFrames = nodes
+    const stackedFrames = groupedGraph.nodes
       .filter((n) => n.data.stepKind === 'frame')
       .map((n, order) => ({
         id: n.id,
@@ -1004,7 +1053,7 @@ function Canvas() {
       }))
       .sort((a, b) => b.area - a.area || a.order - b.order);
     const frameZ = new Map(stackedFrames.map((frame, index) => [frame.id, index - stackedFrames.length]));
-    let out = nodes.map((n) => (
+    let out = groupedGraph.nodes.map((n) => (
       n.data.stepKind === 'frame' ? { ...n, zIndex: frameZ.get(n.id) ?? -1 } : n
     ));
     if (annotationsHidden) {
@@ -1018,7 +1067,7 @@ function Canvas() {
     // dimming via [data-searching]; frames stay out — they are the ground).
     if (searchHitIds !== null) {
       out = out.map((n) => (
-        searchHitIds.has(n.id) || n.data.stepKind === 'frame'
+        groupedSearchHitIds?.has(n.id) || n.data.stepKind === 'frame'
           ? { ...n, className: 'search-hit' }
           : n.className === 'search-hit' ? { ...n, className: undefined } : n
       ));
@@ -1038,7 +1087,7 @@ function Canvas() {
       });
     }
     return out;
-  }, [nodes, edges, annotationsHidden, searchHitIds, focusSets, selectedNodeId]);
+  }, [groupedGraph.nodes, edges, annotationsHidden, searchHitIds, groupedSearchHitIds, focusSets, selectedNodeId]);
 
   const highlightedEdges = useMemo((): ThoughtEdge[] => {
     // Visual law: SOLID = structural (conversation, layout, cascade),
@@ -1048,7 +1097,7 @@ function Canvas() {
     // Theme mapping happens here too: storage keeps the canonical light hex
     // as the edge's semantic identity, the render layer resolves it against
     // the active theme — old backups need no migration.
-    const base = edges.map((raw) => {
+    const base = groupedGraph.edges.map((raw) => {
       const e = raw.data?.isBranchFromSelection
         ? { ...raw, animated: false, style: { ...raw.style, strokeDasharray: undefined } }
         : raw;
@@ -1114,7 +1163,7 @@ function Canvas() {
         zIndex: 0,
       };
     });
-  }, [nodes, edges, selectedNodeIds, themePalette, focusSets]);
+  }, [nodes, edges, groupedGraph.edges, selectedNodeIds, themePalette, focusSets]);
 
   // The panel is an overlay — the canvas never resizes. When it opens (or
   // the selection moves while it is open) and the selected node would be
@@ -1873,13 +1922,7 @@ function Canvas() {
         )}
         {!isMobile && <LangSwitch />}
         {hasNodes && !isParadigm && !isMobile && (
-          <DiagnosticsPanel showTrigger={false} openPing={diagPing} onLocate={(id) => {
-            const n = useStore.getState().nodes.find((x) => x.id === id);
-            if (n) {
-              setSelectedNodeId(id);
-              centerNode(n, { zoom: 1 });
-            }
-          }} />
+          <DiagnosticsPanel showTrigger={false} openPing={diagPing} onLocate={locateNode} />
         )}
         {/* Condense while RUNNING is a status badge (click reopens progress);
             the launch entry lives in the ⋯ menu with the other tools. */}
@@ -2233,10 +2276,7 @@ function Canvas() {
         <CanvasChat
           open={chatOpen}
           onClose={() => setChatOpen(false)}
-          onLocate={(id) => {
-            const n = useStore.getState().nodes.find((x) => x.id === id);
-            if (n) { setSelectedNodeId(id); centerNode(n, { zoom: 1 }); }
-          }}
+          onLocate={locateNode}
         />
       )}
 
@@ -2245,11 +2285,7 @@ function Canvas() {
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         onLocate={(id) => {
-          const n = useStore.getState().nodes.find((x) => x.id === id);
-          if (n) {
-            setSelectedNodeId(id);
-            centerNode(n, { zoom: 1 });
-          }
+          locateNode(id);
           // search stays open: the filter is a browsing mode, Esc ends it
         }}
       />
@@ -2258,34 +2294,10 @@ function Canvas() {
       {nodeMenu && (
         <NodeContextMenu x={nodeMenu.x} y={nodeMenu.y} nodeId={nodeMenu.nodeId} onClose={() => setNodeMenu(null)} />
       )}
-      <MaterialsOverviewModal onLocate={(nid) => {
-        const n = useStore.getState().nodes.find((x) => x.id === nid);
-        if (n) {
-          setSelectedNodeId(nid);
-          centerNode(n, { zoom: 1 });
-        }
-      }} />
-      <TurnGroupsPanel onLocate={(nid) => {
-        const n = useStore.getState().nodes.find((x) => x.id === nid);
-        if (n) {
-          setSelectedNodeId(nid);
-          centerNode(n, { zoom: 1 });
-        }
-      }} />
-      <TimelineOverviewModal onLocate={(nid) => {
-        const n = useStore.getState().nodes.find((x) => x.id === nid);
-        if (n) {
-          setSelectedNodeId(nid);
-          centerNode(n, { zoom: 1 });
-        }
-      }} />
-      <HighlightsOverviewModal onLocate={(nid) => {
-        const n = useStore.getState().nodes.find((x) => x.id === nid);
-        if (n) {
-          setSelectedNodeId(nid);
-          centerNode(n, { zoom: 1 });
-        }
-      }} />
+      <MaterialsOverviewModal onLocate={locateNode} />
+      <TurnGroupsPanel turnGroups={turnGroups} onLocate={locateNode} />
+      <TimelineOverviewModal onLocate={locateNode} />
+      <HighlightsOverviewModal onLocate={locateNode} />
       {edgeMenu && (
         <div
           className="fixed z-50 bg-card border border-line rounded-xl shadow-lg py-1 min-w-[120px]"
@@ -2323,13 +2335,7 @@ function Canvas() {
 
       {/* Material reading overlay: select a passage, ask, the node lands on
           the canvas immediately (a view onto the material, not a container) */}
-      <MaterialReader onLocate={(id) => {
-        const n = useStore.getState().nodes.find((x) => x.id === id);
-        if (n) {
-          setSelectedNodeId(id);
-          centerNode(n, { zoom: 1 });
-        }
-      }} />
+      <MaterialReader onLocate={locateNode} />
     </div>
   );
 }
