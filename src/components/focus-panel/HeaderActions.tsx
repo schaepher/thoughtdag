@@ -65,7 +65,7 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
   const menuItem = 'w-full text-left px-3 py-2 text-xs text-ink-muted hover:bg-wash transition-colors flex items-center gap-2 max-md:min-h-10';
 
   return (
-    <div className="relative flex items-center gap-1 shrink-0 max-md:w-full max-md:flex-wrap max-md:gap-2">
+    <div className="relative flex items-center gap-1 shrink-0">
       {isLoading ? (
         <button
           onClick={() => stopGeneration(nodeId)}

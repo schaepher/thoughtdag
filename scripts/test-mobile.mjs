@@ -160,7 +160,7 @@ async function phoneFlow(width, height) {
   const closeBox = await page.locator('[data-panel-close]').boundingBox();
   check(`[${tag}] panel close is touch sized`, closeBox && closeBox.width >= 40 && closeBox.height >= 40, JSON.stringify(bounds(closeBox)));
   const panelActionsBox = await page.locator('[data-panel-actions]').boundingBox();
-  check(`[${tag}] panel actions move below the role row`, panelActionsBox && closeBox && panelActionsBox.y >= closeBox.y + closeBox.height - 1, JSON.stringify(bounds(panelActionsBox)));
+  check(`[${tag}] panel actions share the role and close row`, panelActionsBox && closeBox && panelActionsBox.y >= closeBox.y - 1 && panelActionsBox.y + panelActionsBox.height <= closeBox.y + closeBox.height + 1, JSON.stringify({ actions: bounds(panelActionsBox), close: bounds(closeBox) }));
   const panelActionText = await page.locator('[data-panel-actions]').innerText();
   check(`[${tag}] panel actions keep only More on phone`, panelActionText.includes('更多') && !panelActionText.includes('重新生成') && !panelActionText.includes('归档'), panelActionText.replace(/\n/g, ' / '));
   await page.locator('[data-panel-more]').click();
